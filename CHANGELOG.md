@@ -4,11 +4,11 @@ _Lists all notable user-visible changes to this project._
 
 ## Unreleased
 
-- Changed machine memory from `free`, `rss`, `cache` to `avail`, `used`
 - Added support for TOML config files (`upstate.toml`, `upstate.toml.d/`)
 - Added global config for `format`, `sort`, `limit`, etc.
 - Added `hostname`, `cpus`, `os`, `kernel`, `architecture` and `collected` to
   JSON output
+- Changed machine memory from `free`, `rss`, `cache` to `avail`, `used`
 - Changed `--json` output to minified format for .jsonl compatibility
 - Fixed JSON string escaping
 
