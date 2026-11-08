@@ -343,7 +343,7 @@ fn procsummary(
             let (cputime, rssbytes) = procs.stat(&pid);
             items.push(ProcItem {
                 pid,
-                name: proc.name().to_str().unwrap_or_default().to_string(),
+                name: procs.service_name(pid, proc.name().to_str().unwrap_or_default()),
                 cpu: cputime,
                 rss: rssbytes,
                 uptime,

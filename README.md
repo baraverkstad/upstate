@@ -12,6 +12,10 @@ the existence of a number of configured processes. A short output example:
     ● sshd [1975344]                     23 MB rss ∙ up 108 days ∙ cpu 00:00:00
 ```
 
+On Linux, the complete report uses cgroup v2 metadata to name unconfigured
+systemd services, machines and recognized containers. Container names include a
+short ID, such as `podman/856cda05dc87`. If identification fails, Upstate uses
+the process name. Configured service names and matching are unchanged.
 
 ## Usage
 
