@@ -13,8 +13,9 @@ required = false
 
 [[services]]
 name = "sys/dbus-daemon"
-command = "/usr/bin/dbus-daemon"
+command = "(^|/|@)dbus-daemon"
 required = false
+multiple = true
 
 [[services]]
 name = "sys/dhcpcd"

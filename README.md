@@ -1,7 +1,7 @@
 # Upstate
 
-Prints a report containing machine and process metrics on Linux. Also checks
-for the existence of a number of configured processes. A short output example:
+Prints a report containing machine and process metrics on Linux. Also checks for
+the existence of a number of configured processes. A short output example:
 
 ```
     loadavg:  0.06 0.04 0.00             up 264 days ∙ 192 processes ∙ 1 cores
@@ -37,7 +37,6 @@ for the existence of a number of configured processes. A short output example:
       etc/upstate.conf.d/ (legacy)
 ```
 
-
 ## Installation
 
 The easiest installation is to use the installer script:
@@ -49,11 +48,11 @@ The easiest installation is to use the installer script:
 As an alternative, the `./install.sh` script can also be run directly from an
 unpacked download directory.
 
-A third option is to manually copy the `upstate` binary, `man/man1/upstate.1` and
-`etc/upstate.toml.d/` to their desired locations on the server.
+A third option is to manually copy the `upstate` binary, `man/man1/upstate.1`
+and `etc/upstate.toml.d/` to their desired locations on the server.
 
-Finally, it is also possible to run as a Docker container with access to the host
-machine processes and PID files:
+Finally, it is also possible to run as a Docker container with access to the
+host machine processes and PID files:
 
 ```
     docker run --rm --tty --pid host \
@@ -62,14 +61,13 @@ machine processes and PID files:
         ghcr.io/baraverkstad/upstate:latest
 ```
 
-
 ## Configuration Files
 
 The processes to check are configured in a single `upstate.toml` file or an
 `upstate.toml.d` directory with partial config files. These files are located
-based on the binary location or the current working dir. As an alternative
-the `UPSTATE_CONF` environment variable may point to either a file or
-directory with configuration.
+based on the binary location or the current working dir. As an alternative the
+`UPSTATE_CONF` environment variable may point to either a file or directory with
+configuration.
 
 The configuration search order is:
 
@@ -119,8 +117,8 @@ required = false               # service is optional
 multiple = true                # allow multiple matches (default: false)
 ```
 
-Either `pidfile` or `command` may be omitted. If both are present, the PID
-file is checked first and the command is used as fallback.
+Either `pidfile` or `command` may be omitted. If both are present, the PID file
+is checked first and the command is used as fallback.
 
 ### Legacy Format
 
@@ -135,20 +133,19 @@ file and an optional command-line argument to match:
     -rsyslog        /var/run/rsyslogd.pid
 ```
 
-Processes with a leading `-` character in the name are optional. These
-are omitted in `--limited` report and always ignored if missing.
+Processes with a leading `-` character in the name are optional. These are
+omitted in `--limited` report and always ignored if missing.
 
-Processes with a leading `+` character in the name may match multiple
-processes (at least one).
+Processes with a leading `+` character in the name may match multiple processes
+(at least one).
 
-Processes with a leading `*` character in the name are optional, but
-may match multiple processes. These are omitted in `--limited` report
-and always ignored if missing.
+Processes with a leading `*` character in the name are optional, but may match
+multiple processes. These are omitted in `--limited` report and always ignored
+if missing.
 
-A pid file specified as `-` forces process lookup by either name or
-command-line match. Process lookup is also made in a similar way if the pid
-file didn't exist or didn't match a running process.
-
+A pid file specified as `-` forces process lookup by either name or command-line
+match. Process lookup is also made in a similar way if the pid file didn't exist
+or didn't match a running process.
 
 ## See Also
 
