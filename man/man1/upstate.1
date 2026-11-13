@@ -30,9 +30,11 @@ Information is read from the \fB/proc\fR filesystem or similar for other
 operating systems.
 .sp
 On Linux, the complete report uses cgroup v2 metadata to name unconfigured
-systemd services, machines and recognized containers. Container names include a
-short ID, such as \fBpodman/856cda05dc87\fR. If identification fails, Upstate
-uses the process name. Configured service names and matching are unchanged.
+systemd services, machines and recognized containers. For Docker and Podman
+containers, Upstate tries to look up a name using the corresponding CLI. If the
+lookup fails, it uses a short ID, such as \fBpodman/856cda05dc87\fR. If
+identification fails, Upstate uses the process name. Configured service names
+and matching are unchanged.
 .SH "OPTIONS"
 .sp
 \fB--no-summary\fR

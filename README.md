@@ -13,9 +13,11 @@ the existence of a number of configured processes. A short output example:
 ```
 
 On Linux, the complete report uses cgroup v2 metadata to name unconfigured
-systemd services, machines and recognized containers. Container names include a
-short ID, such as `podman/856cda05dc87`. If identification fails, Upstate uses
-the process name. Configured service names and matching are unchanged.
+systemd services, machines and recognized containers. For Docker and Podman
+containers, Upstate tries to look up a name using the corresponding CLI. If the
+lookup fails, it uses a short ID, such as `podman/856cda05dc87`. If
+identification fails, Upstate uses the process name. Configured service names
+and matching are unchanged.
 
 ## Usage
 

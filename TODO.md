@@ -16,7 +16,7 @@ Keep Upstate small: collect an accurate, useful report quickly.
       to process names.
 - [x] Identify containers in unconfigured service names using cgroup metadata
       and short IDs.
-- [ ] Look up container names via Docker and Podman CLIs in a separate change.
+- [x] Look up container names via Docker and Podman CLIs.
 - [ ] Configure expected services by type and identity, including systemd units
       and Docker/Podman containers, after container name lookup is available.
 - [x] Identify machines in unconfigured service names using cgroup metadata.
@@ -26,6 +26,3 @@ Keep Upstate small: collect an accurate, useful report quickly.
 
 Docker container state, image details, and image/volume storage accounting are
 out of scope; defer to dedicated tools.
-
-The [service-name plan](PLAN-auto-service-names.md) is archived and may not
-reflect the implementation. Delete it when the remaining work is done.

@@ -330,6 +330,7 @@ fn procsummary(
     // Other services
     let mut services = procs.services();
     services.sort();
+    let mut other_services = vec![];
     for pid in services {
         if all
             && !found.contains(&pid)
@@ -341,16 +342,29 @@ fn procsummary(
             }
             let uptime = epoch - proc.start_time();
             let (cputime, rssbytes) = procs.stat(&pid);
-            items.push(ProcItem {
-                pid,
-                name: procs.service_name(pid, proc.name().to_str().unwrap_or_default()),
-                cpu: cputime,
-                rss: rssbytes,
-                uptime,
-                warn: true,
-                msg: String::from(""),
-            });
+            let raw_name = procs.raw_service_name(pid, proc.name().to_str().unwrap_or_default());
+            other_services.push((pid, raw_name, cputime, rssbytes, uptime));
         }
+    }
+    let mut name_replacements = collections::HashMap::new();
+    let has_docker = other_services.iter().any(|(_, name, _, _, _)| name.starts_with("docker/"));
+    if has_docker {
+        name_replacements.extend(proc::runtime_names("docker"));
+    }
+    let has_podman = other_services.iter().any(|(_, name, _, _, _)| name.starts_with("podman/"));
+    if has_podman {
+        name_replacements.extend(proc::runtime_names("podman"));
+    }
+    for (pid, name, cpu, rss, uptime) in other_services {
+        items.push(ProcItem {
+            pid,
+            name: proc::resolve_service_name(&name, &name_replacements),
+            cpu,
+            rss,
+            uptime,
+            warn: true,
+            msg: String::from(""),
+        });
     }
 
     printitems(fmt, items, sort, limit);

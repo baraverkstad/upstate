@@ -1,6 +1,9 @@
 use regex::RegexBuilder;
 use std::collections::HashMap;
 use std::ffi::OsStr;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 use sysinfo::System;
 
 pub struct ProcessInfo {
@@ -90,7 +93,7 @@ impl ProcessMap {
         self.info.contains_key(pid).then(|| self.as_service(pid))
     }
 
-    pub fn service_name(&self, pid: u32, fallback: &str) -> String {
+    pub fn raw_service_name(&self, pid: u32, fallback: &str) -> String {
         self.service_name_with(pid, fallback, read_cgroup)
     }
 
@@ -170,6 +173,68 @@ fn container_name(path: &str) -> Option<String> {
         let id = scope.strip_prefix(prefix)?.strip_suffix(".scope")?;
         (id.len() >= 64 && id.bytes().all(|b| b.is_ascii_hexdigit())).then(|| format!("{label}/{}", &id[..12]))
     })
+}
+
+pub fn resolve_service_name(label: &str, replacements: &HashMap<String, String>) -> String {
+    replacements.get(label).cloned().unwrap_or_else(|| label.to_string())
+}
+
+pub fn runtime_names(runtime: &str) -> HashMap<String, String> {
+    let mut child = match Command::new(runtime)
+        .args(["ps", "--no-trunc", "--format", "{{.ID}}\t{{.Names}}"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(_) => return HashMap::new(),
+    };
+    let stdout = child.stdout.take();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut output = Vec::new();
+        if let Some(mut stdout) = stdout {
+            let _ = stdout.read_to_end(&mut output);
+        }
+        let _ = sender.send(output);
+    });
+    let deadline = Instant::now() + Duration::from_millis(700);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    drop(reader);
+                    return HashMap::new();
+                }
+                break;
+            }
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                drop(reader); // Detach if a child process still holds stdout open.
+                return HashMap::new();
+            }
+        }
+    }
+    let Ok(output) = receiver.recv_timeout(Duration::from_millis(100)) else {
+        drop(reader);
+        return HashMap::new();
+    };
+    let _ = reader.join();
+    parse_runtime_names(runtime, &String::from_utf8_lossy(&output))
+}
+
+fn parse_runtime_names(runtime: &str, output: &str) -> HashMap<String, String> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let (id, name) = line.split_once('\t')?;
+            (id.len() >= 64 && id.bytes().all(|b| b.is_ascii_hexdigit()) && !name.is_empty())
+                .then(|| (format!("{runtime}/{}", &id[..12]), format!("{runtime}/{name}")))
+        })
+        .collect()
 }
 
 fn machine_name(path: &str) -> Option<String> {
@@ -350,6 +415,40 @@ mod tests {
             super::service_scope_name("/system.slice/foo.service/subgroup/bar.service/task"),
             Some("bar".into())
         );
+    }
+
+    #[test]
+    fn service_names_use_replacements_and_preserve_unresolved_names() {
+        let short_id = "aaaaaaaaaaaa";
+        let names = [
+            (format!("docker/{short_id}"), "docker/web_1".to_string()),
+            (format!("podman/{short_id}"), "podman/web_2".to_string()),
+            ("sshd".to_string(), "secure shell".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            super::resolve_service_name(&format!("docker/{short_id}"), &names),
+            "docker/web_1"
+        );
+        assert_eq!(
+            super::resolve_service_name(&format!("docker/{short_id}"), &Default::default()),
+            "docker/aaaaaaaaaaaa"
+        );
+        assert_eq!(
+            super::resolve_service_name(&format!("podman/{short_id}"), &names),
+            "podman/web_2"
+        );
+        assert_eq!(super::resolve_service_name("k8s/abc", &names), "k8s/abc");
+        assert_eq!(super::resolve_service_name("sshd", &names), "secure shell");
+    }
+
+    #[test]
+    fn parses_only_full_docker_ps_ids_and_names() {
+        let output = format!("{}\tweb_1\nshort\tbad\n", "a".repeat(64));
+        let names = super::parse_runtime_names("docker", &output);
+        assert_eq!(names.len(), 1);
+        assert_eq!(names.get("docker/aaaaaaaaaaaa").map(String::as_str), Some("docker/web_1"));
     }
 
     #[test]
