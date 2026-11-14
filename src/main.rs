@@ -21,6 +21,7 @@ struct ProcItem {
     name: String,
     cpu: u64,
     rss: u64,
+    cgroup: Option<proc::CgroupMemory>,
     uptime: u64,
     warn: bool,
     msg: String,
@@ -339,6 +340,7 @@ fn procsummary(
                 name: title.to_string(),
                 cpu: 0,
                 rss: 0,
+                cgroup: None,
                 uptime: 0,
                 warn: false,
                 msg: err,
@@ -354,6 +356,7 @@ fn procsummary(
                     name: title.to_string(),
                     cpu: cputime,
                     rss: rssbytes,
+                    cgroup: fmt.is_json().then(|| procs.cgroup_memory(pid)).flatten(),
                     uptime,
                     warn: !err.is_empty(),
                     msg: err,
@@ -376,6 +379,7 @@ fn procsummary(
                 name: name.clone(),
                 cpu: cputime,
                 rss: rssbytes,
+                cgroup: fmt.is_json().then(|| procs.cgroup_memory(pid)).flatten(),
                 uptime,
                 warn: true,
                 msg: String::new(),
@@ -436,6 +440,12 @@ fn printitem(fmt: &mut fmt::Format, item: ProcItem) {
         fmt.json_key_val("cputime", item.cpu);
         fmt.json_key_val("uptime", item.uptime);
         fmt.json_key_val("rss", item.rss);
+        if let Some(cgroup) = item.cgroup {
+            fmt.json_open("cgroup", false, false);
+            fmt.json_key_val("used", cgroup.used);
+            fmt.json_key_val("limit", cgroup.limit);
+            fmt.json_close(false);
+        }
     }
     if item.warn {
         if item.msg.is_empty() {

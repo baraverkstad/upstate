@@ -6,7 +6,7 @@ _CLI for system metrics and service checks, with text and JSON output._
 
 - [README.md] — usage, installation and service configuration
 - [CHANGELOG.md] — notable user-visible changes
-- [TODO.md] — planned work and scope
+- [man/man1/upstate.1] — manual page with command reference
 
 ## Command Reference
 

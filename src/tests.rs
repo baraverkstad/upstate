@@ -8,6 +8,7 @@ fn items() -> Vec<ProcItem> {
             name: "worker".into(),
             cpu: 3661,
             rss: 1536,
+            cgroup: None,
             uptime: 172800,
             warn: false,
             msg: String::new(),
@@ -17,6 +18,7 @@ fn items() -> Vec<ProcItem> {
             name: "other".into(),
             cpu: 12,
             rss: 4096,
+            cgroup: None,
             uptime: 60,
             warn: true,
             msg: String::new(),
@@ -26,6 +28,7 @@ fn items() -> Vec<ProcItem> {
             name: "missing".into(),
             cpu: 0,
             rss: 0,
+            cgroup: None,
             uptime: 0,
             warn: false,
             msg: "service not running".into(),
@@ -74,6 +77,7 @@ fn services_sort_before_limit() {
                 name: format!("service-{pid}"),
                 cpu,
                 rss,
+                cgroup: None,
                 uptime,
                 warn: false,
                 msg: String::new(),
@@ -112,6 +116,19 @@ fn explicit_service_warning_is_preserved() {
 #[test]
 fn text_report_has_no_json_delimiters() {
     assert_eq!(report(false, items(), None, None), include_str!("../tests/fixtures/report.txt"));
+}
+
+#[test]
+fn cgroup_memory_is_only_in_json() {
+    let mut entries = items();
+    entries[0].cgroup = Some(proc::CgroupMemory { used: 4096, limit: 8192 });
+    let output = report(true, entries, None, None);
+    let value: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(value["services"][0]["cgroup"], json!({"used": 4096, "limit": 8192}));
+    assert!(value["services"][1].get("cgroup").is_none());
+    let mut entries = items();
+    entries[0].cgroup = Some(proc::CgroupMemory { used: 4096, limit: 8192 });
+    assert_eq!(report(false, entries, None, None), include_str!("../tests/fixtures/report.txt"));
 }
 
 #[test]

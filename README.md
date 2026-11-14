@@ -5,18 +5,12 @@ the existence of a number of configured processes. A short output example:
 
 ```
     loadavg:  0.06 0.04 0.00             up 264 days ∙ 192 processes ∙ 1 cores
-    memory:   64 MB (6.6%) avail         917 MB used ∙ 981 MB total
-    storage:  16.0 GB (66.6%) free       8.1 GB used ∙ 24.1 GB total ∙ on /
-    ● system/cron [297]                  1 MB rss ∙ up 264 days ∙ cpu 00:01:38
-    ● ntp [1402230]                      2 MB rss ∙ up 159 days ∙ cpu 00:34:48
-    ● sshd [1975344]                     23 MB rss ∙ up 108 days ∙ cpu 00:00:00
+    memory:   64.0 MiB (6.6%) avail      917.0 MiB used ∙ 981.0 MiB total
+    storage:  16.0 GiB (66.6%) free      8.1 GiB used ∙ 24.1 GiB total ∙ on /
+    ● systemd/cron [297]                 cpu 00:01:38 ∙ up 264 days ∙ 1.0 MiB rss
+    ● ntp [1402230]                      cpu 00:34:48 ∙ up 159 days ∙ 2.0 MiB rss
+    ● sshd [1975344]                     cpu 00:00:00 ∙ up 108 days ∙ 23.0 MiB rss
 ```
-
-On Linux, the complete report uses cgroup v2 metadata to name unconfigured
-systemd services, machines and recognized containers. For Docker and Podman
-containers, Upstate tries to look up a name using the corresponding CLI. If the
-lookup fails, it uses a short ID. If identification fails, Upstate uses the
-process name.
 
 ## Usage
 
@@ -42,26 +36,63 @@ process name.
       etc/upstate.conf.d/ (legacy)
 ```
 
+## Output
+
+On Linux, the complete report uses cgroup (v2) metadata to name unconfigured
+systemd services, machines and recognized containers. If identification fails,
+Upstate uses the process name:
+
+```text
+■ systemd/cron [217]       cpu 00:00:02 ∙ up 8 days ∙ 1.4 MiB rss
+■ machine/ubuntu [312]     cpu 00:00:03 ∙ up 8 days ∙ 20.0 MiB rss
+■ my-process [390]         cpu 00:00:00 ∙ up 1 day  ∙ 4.0 MiB rss
+```
+
+For Docker and Podman containers, Upstate tries to look up a name using the
+corresponding CLI. If lookup fails, it uses a short ID:
+
+```text
+■ docker/web [428]           cpu 00:00:01 ∙ up 2 days ∙ 12.0 MiB rss
+■ docker/1b424a5235fc [512]  cpu 00:00:01 ∙ up 2 days ∙ 12.0 MiB rss
+```
+
+In JSON output, a recognized systemd service or Docker/Podman container with a
+readable, finite cgroup memory hard limit includes `cgroup`:
+
+```json
+{
+  "name": "docker/web",
+  "rss": 12582912,
+  "cgroup": { "used": 16777216, "limit": 67108864 }
+}
+```
+
+The `used` and `limit` values are in bytes. Usage is cgroup-accounted memory,
+distinct from process RSS. The limit is the cgroup's own limit; ancestor limits
+and shared headroom are not reported. The field is omitted if the cgroup or its
+values cannot be determined, or its own limit is unlimited.
+
 ## Installation
 
-The easiest installation is to use the installer script:
+The easiest installation is to use the installer script, which requires root
+privileges:
 
 ```
-    curl -L https://raw.githubusercontent.com/baraverkstad/upstate/main/install.sh | bash
+    curl -L https://raw.githubusercontent.com/baraverkstad/upstate/main/install.sh | sudo bash
 ```
 
-As an alternative, the `./install.sh` script can also be run directly from an
-unpacked download directory.
+The script can also be run as `sudo ./install.sh` from an unpacked download
+directory.
 
 The installer does not set up a configuration. Create one for your system, or
 copy and edit the partial configuration from
 `/usr/local/share/upstate/upstate.toml.d/` to `/etc/upstate.toml.d/`.
 
-A third option is to manually copy the `upstate` binary, `man/man1/upstate.1`
-and `etc/upstate.toml.d/` to their desired locations on the server.
+For a manual installation, copy the `upstate` binary, `man/man1/upstate.1` and
+`etc/upstate.toml.d/` to their desired locations on the server.
 
-Finally, it is also possible to run as a Docker container with access to the
-host machine processes and PID files:
+Upstate can also run as a Docker container with access to host processes and PID
+files:
 
 ```
     docker run --rm --tty --pid host \
@@ -72,22 +103,24 @@ host machine processes and PID files:
 
 ## Configuration Files
 
-The processes to check are configured in a single `upstate.toml` file or an
-`upstate.toml.d` directory with partial config files. These files are located
-based on the binary location or the current working dir. As an alternative the
-`UPSTATE_CONF` environment variable may point to either a file or directory with
-configuration.
+Upstate searches for its configuration from the binary location and current
+working directory. Both searches continue up to the filesystem root.
 
-The configuration search order is:
+At each location, the following paths are checked in order. The first match is
+used:
 
-1. `upstate.toml` or `etc/upstate.toml`
-2. `etc/upstate.toml.d/` (lexical order)
-3. `upstate.conf` or `etc/upstate.conf` (legacy format)
-4. `etc/upstate.conf.d/` (legacy format, lexical order)
+1. `upstate.toml`
+2. `etc/upstate.toml`
+3. `etc/upstate.toml.d/` (lexical order)
+4. `upstate.conf` (legacy format)
+5. `etc/upstate.conf` (legacy format)
+6. `etc/upstate.conf.d/` (legacy format, lexical order)
 
-At each search location, the first match is used. TOML takes precedence over
-legacy configuration; in a mixed directory, only TOML files are read. An
-explicit file selected with `UPSTATE_CONF` is used as given.
+In a configuration directory, files are read in lexical order. If the directory
+contains TOML files, legacy files are ignored.
+
+The `UPSTATE_CONF` environment variable overrides the search with an explicit
+configuration file or directory.
 
 ### Configuration Format
 
@@ -116,7 +149,7 @@ service = "systemd/cron"       # whole service identity, as a regex
 
 [[services]]
 service = "docker/postfix-.*"  # match multiple container names
-multiple = true                # allow multiple matches (default: false)
+multiple = true                # suppress warning for multiple matches (default: false)
 
 [[services]]
 name = "my-service"

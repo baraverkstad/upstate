@@ -2,6 +2,7 @@ use regex::RegexBuilder;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io::Read;
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use sysinfo::System;
@@ -10,6 +11,12 @@ pub struct ProcessInfo {
     cmd: String,
     cpu: u64,
     rss: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CgroupMemory {
+    pub used: u64,
+    pub limit: u64,
 }
 
 pub struct ProcessMap {
@@ -97,6 +104,44 @@ impl ProcessMap {
         self.service_name_with(pid, fallback, read_cgroup)
     }
 
+    pub fn cgroup_memory(&self, pid: u32) -> Option<CgroupMemory> {
+        let path = self.service_cgroup_with(pid, read_cgroup)?;
+        read_cgroup_memory(Path::new("/sys/fs/cgroup"), &path)
+    }
+
+    fn service_cgroup_with(&self, pid: u32, mut resolve: impl FnMut(u32) -> Option<String>) -> Option<PathBuf> {
+        let own = resolve(pid)?;
+        if let Some(name) = container_name(&own) {
+            if !name.starts_with("docker/") && !name.starts_with("podman/") {
+                return None;
+            }
+            if let Some(path) = cgroup_unit_path(&own) {
+                return Some(path);
+            }
+            // Podman's conmon scope can contain the actual container as its child.
+            if let [child] = self.children.get(&pid).map(Vec::as_slice).unwrap_or_default()
+                && let Some(child_path) = resolve(*child)
+                && container_name(&child_path).as_deref() == Some(&name)
+            {
+                return cgroup_unit_path(&child_path);
+            }
+            return None;
+        }
+        if machine_name(&own).is_some() {
+            return None;
+        }
+        if let [child] = self.children.get(&pid).map(Vec::as_slice).unwrap_or_default()
+            && let Some(child_path) = resolve(*child)
+            && child_path != own
+            && let Some(name) = container_name(&child_path)
+        {
+            return (name.starts_with("docker/") || name.starts_with("podman/"))
+                .then(|| cgroup_unit_path(&child_path))
+                .flatten();
+        }
+        cgroup_unit_path(&own)
+    }
+
     fn service_name_with(&self, pid: u32, fallback: &str, mut resolve: impl FnMut(u32) -> Option<String>) -> String {
         let own = resolve(pid);
         if let Some(name) = own.as_deref().and_then(container_name) {
@@ -157,6 +202,52 @@ fn parse_cgroup(contents: &str) -> Option<String> {
         let (hierarchy, path) = line.split_once("::")?;
         (hierarchy == "0" && !path.is_empty()).then(|| path.to_string())
     })
+}
+
+// Select the unit itself, not a descendant subgroup or a shared parent slice.
+fn cgroup_unit_path(path: &str) -> Option<PathBuf> {
+    let path = Path::new(path);
+    if !path.is_absolute() || path.components().any(|part| matches!(part, Component::ParentDir)) {
+        return None;
+    }
+    let mut result = PathBuf::new();
+    let mut unit = None;
+    for component in path.components() {
+        result.push(component);
+        let Component::Normal(name) = component else { continue };
+        let name = name.to_str()?;
+        if name.ends_with(".service") && name.len() > ".service".len() {
+            unit = Some(result.clone());
+        } else if name.ends_with(".scope") {
+            // Conmon and unsupported container scopes aren't the container's cgroup.
+            let supported_container = ["docker-", "libpod-"].iter().any(|prefix| name.starts_with(prefix))
+                && !name.starts_with("libpod-conmon-")
+                && container_name(name).is_some();
+            if supported_container {
+                return Some(result);
+            } else if name != "init.scope" {
+                unit = None;
+            }
+        } else if name.ends_with(".slice") {
+            unit = None;
+        }
+    }
+    unit
+}
+
+fn read_cgroup_memory(root: &Path, unit: &Path) -> Option<CgroupMemory> {
+    let directory = root.join(unit.strip_prefix("/").ok()?);
+    let limit = std::fs::read_to_string(directory.join("memory.max"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    let used = std::fs::read_to_string(directory.join("memory.current"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    Some(CgroupMemory { used, limit })
 }
 
 fn container_name(path: &str) -> Option<String> {
@@ -347,6 +438,55 @@ mod tests {
             Some("/system.slice/docker-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.scope".into())
         );
         assert_eq!(super::parse_cgroup("2:cpu:/old\n"), None);
+    }
+
+    #[test]
+    fn memory_uses_selected_unit_and_only_finite_readable_values() {
+        let root = std::env::temp_dir().join(format!("upstate-cgroup-test-{}", std::process::id()));
+        let unit = root.join("system.slice/worker.service");
+        std::fs::create_dir_all(&unit).unwrap();
+        std::fs::write(unit.join("memory.max"), "10485760\n").unwrap();
+        std::fs::write(unit.join("memory.current"), "4096\n").unwrap();
+        let path = super::cgroup_unit_path("/system.slice/worker.service/nested").unwrap();
+        assert_eq!(
+            super::read_cgroup_memory(&root, &path),
+            Some(super::CgroupMemory { used: 4096, limit: 10485760 })
+        );
+        std::fs::write(unit.join("memory.max"), "max\n").unwrap();
+        assert_eq!(super::read_cgroup_memory(&root, &path), None);
+        std::fs::write(unit.join("memory.max"), "10\n").unwrap();
+        std::fs::write(unit.join("memory.current"), "invalid\n").unwrap();
+        assert_eq!(super::read_cgroup_memory(&root, &path), None);
+        assert_eq!(super::cgroup_unit_path("/system.slice/../worker.service"), None);
+        assert_eq!(super::cgroup_unit_path("/system.slice/worker.service/user.slice"), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn memory_selects_container_child_scope_instead_of_shim() {
+        let map = ProcessMap::from_test_records(&[
+            (1, None, "init", 0, 0),
+            (2, Some(1), "shim", 0, 0),
+            (3, Some(2), "container", 0, 0),
+        ]);
+        let container = format!("/system.slice/docker-{}.scope", "a".repeat(64));
+        let path = map.service_cgroup_with(2, |pid| match pid {
+            2 => Some("/system.slice/containerd.service".into()),
+            3 => Some(format!("{container}/nested")),
+            _ => None,
+        });
+        assert_eq!(path, Some(container.into()));
+        assert_eq!(
+            super::cgroup_unit_path(&format!("/system.slice/libpod-conmon-{}.scope", "a".repeat(64))),
+            None
+        );
+        let id = "a".repeat(64);
+        let path = map.service_cgroup_with(2, |pid| match pid {
+            2 => Some(format!("/system.slice/libpod-conmon-{id}.scope")),
+            3 => Some(format!("/system.slice/libpod-{id}.scope")),
+            _ => None,
+        });
+        assert_eq!(path, Some(format!("/system.slice/libpod-{id}.scope").into()));
     }
 
     #[test]

@@ -19,21 +19,15 @@ existence of a number of configured processes. A short output example:
 .sp
 .nf
     loadavg:  0.06 0.04 0.00             up 264 days * 192 processes * 1 cores
-    memory:   64 MB (6.6%) avail         491 MB used * 981 MB total
-    storage:  16.0 GB (66.6%) free       8.1 GB used * 24.1 GB total * on /
-    * system/cron [297]                  1 MB rss * up 264 days * cpu 00:01:38
-    * ntp [1402230]                      2 MB rss * up 159 days * cpu 00:34:48
-    * sshd [1975344]                     23 MB rss * up 108 days * cpu 00:00:00
+    memory:   64.0 MiB (6.6%) avail      917.0 MiB used * 981.0 MiB total
+    storage:  16.0 GiB (66.6%) free      8.1 GiB used * 24.1 GiB total * on /
+    * systemd/cron [297]                 cpu 00:01:38 * up 264 days * 1.0 MiB rss
+    * ntp [1402230]                      cpu 00:34:48 * up 159 days * 2.0 MiB rss
+    * sshd [1975344]                     cpu 00:00:00 * up 108 days * 23.0 MiB rss
 .fi
 .sp
 Information is read from the \fB/proc\fR filesystem or similar for other
 operating systems.
-.sp
-On Linux, the complete report uses cgroup v2 metadata to name unconfigured
-systemd services, machines and recognized containers. For Docker and Podman
-containers, Upstate tries to look up a name using the corresponding CLI. If the
-lookup fails, it uses a short ID. If identification fails, Upstate uses the
-process name.
 .SH "OPTIONS"
 .sp
 \fB--no-summary\fR
@@ -64,26 +58,54 @@ Limit the number of services shown.
 .RS 4
 Prints the report in JSON output format.
 .RE
+.SH "OUTPUT"
+.sp
+On Linux, the complete report uses cgroup (v2) metadata to name unconfigured
+systemd services, machines and recognized containers. If identification fails,
+Upstate uses the process name:
+.sp
+.nf
+    * systemd/cron [217]        cpu 00:00:02 * up 8 days * 1.4 MiB rss
+    * machine/ubuntu [312]      cpu 00:00:03 * up 8 days * 20.0 MiB rss
+    * my-process [390]          cpu 00:00:00 * up 1 day  * 4.0 MiB rss
+.fi
+.sp
+For Docker and Podman containers, Upstate tries to look up a name using the
+corresponding CLI. If lookup fails, it uses a short ID:
+.sp
+.nf
+    * docker/web [428]          cpu 00:00:01 * up 2 days * 12.0 MiB rss
+    * docker/1b424a5235fc [512] cpu 00:00:01 * up 2 days * 12.0 MiB rss
+.fi
+.sp
+In JSON output, a recognized systemd service or Docker/Podman container with a
+readable, finite cgroup memory hard limit includes \fBcgroup\fR with
+\fBused\fR and \fBlimit\fR values in bytes. Usage is cgroup-accounted memory,
+distinct from process RSS. The limit is the cgroup's own limit; ancestor limits
+and shared headroom are not reported. The field is omitted if the cgroup or its
+values cannot be determined, or its own limit is unlimited.
 .SH "CONFIGURATION"
 .sp
-The processes to check are configured in a single \fBupstate.toml\fR file or an
-\fBupstate.toml.d\fR directory with partial config files. These files are located
-based on the binary location or the current working dir. As an alternative
-the \fBUPSTATE_CONF\fR environment variable may point to either a file or
-directory with configuration.
+Upstate searches for its configuration from the binary location and current
+working directory. Both searches continue up to the filesystem root.
 
-The configuration search order is:
+At each location, the following paths are checked in order. The first match is
+used:
 
 .nf
-    1. upstate.toml or etc/upstate.toml
-    2. etc/upstate.toml.d/  (lexical order)
-    3. upstate.conf or etc/upstate.conf  (legacy format)
-    4. etc/upstate.conf.d/  (legacy format, lexical order)
+    1. upstate.toml
+    2. etc/upstate.toml
+    3. etc/upstate.toml.d/  (lexical order)
+    4. upstate.conf  (legacy format)
+    5. etc/upstate.conf  (legacy format)
+    6. etc/upstate.conf.d/  (legacy format, lexical order)
 .fi
 
-At each search location, the first match is used. TOML takes precedence over
-legacy configuration; in a mixed directory, only TOML files are read. An
-explicit file selected with \fBUPSTATE_CONF\fR is used as given.
+In a configuration directory, files are read in lexical order. If the directory
+contains TOML files, legacy files are ignored.
+.sp
+The \fBUPSTATE_CONF\fR environment variable overrides the search with an
+explicit configuration file or directory.
 .SS "TOML Format"
 The TOML configuration files support a \fB[global]\fR section for default
 settings and a \fB[[services]]\fR array of tables for service definitions.
@@ -110,7 +132,7 @@ Each service can specify a \fBname\fR, \fBpidfile\fR, \fBcommand\fR, or
 
     [[services]]
     service = "docker/postfix-.*"  # match multiple container names
-    multiple = true                # allow multiple matches (default: false)
+    multiple = true                # suppress warning for multiple matches (default: false)
 
     [[services]]
     name = "my-service"
