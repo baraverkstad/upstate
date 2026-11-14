@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs::read_to_string;
 use std::io::{Error, ErrorKind};
@@ -32,44 +33,108 @@ pub enum ServiceDisplay {
 
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct Service {
-    name: String,
+    name: Option<String>,
     #[serde(default = "default_true")]
     required: bool,
     #[serde(default)]
     multiple: bool,
     pidfile: Option<String>,
     command: Option<String>,
+    service: Option<String>,
 }
 
 impl Service {
-    pub fn matches(&self, procs: &ProcessMap) -> Vec<(&String, u32, String)> {
-        let mut found = vec![];
-        let cmd = self.command.as_ref().unwrap_or(&self.name);
-        let m1 = self
-            .pidfile
+    fn pid_match(&self, procs: &ProcessMap) -> Option<u32> {
+        self.pidfile
             .as_ref()
             .and_then(|f| read_to_string(f).ok())
             .and_then(|s| s.trim().parse::<u32>().ok())
-            .and_then(|p| procs.service_by_pid(&p));
-        let mut m2 = procs.services_by_cmd(cmd);
-        m2.sort();
-        if let Some(m1) = m1 {
-            found.push((&self.name, m1, String::from("")));
-        } else if m2.is_empty() && self.required {
-            found.push((&self.name, 0, String::from("service not running")));
-        } else if !m2.is_empty() {
-            let mut msg = String::from("");
-            if self.pidfile.is_some() {
-                msg = format!("invalid PID file {}", self.pidfile.as_deref().unwrap_or("?"));
-            } else if m2.len() > 1 && !self.multiple {
-                msg = String::from("multiple matching processes");
-            }
-            for pid in m2 {
-                found.push((&self.name, pid, msg.clone()));
-            }
-        }
-        found
+            .and_then(|p| procs.service_by_pid(&p))
     }
+
+    fn selects_runtime(&self, runtime: &str, procs: &ProcessMap) -> bool {
+        if self.command.is_some() || self.pid_match(procs).is_some() {
+            return false;
+        }
+        self.service.as_ref().is_some_and(|name| {
+            let name = name.strip_prefix('^').or_else(|| name.strip_prefix(r"\A")).unwrap_or(name);
+            name.starts_with(&format!("{runtime}/"))
+        })
+    }
+
+    pub fn matches(
+        &self,
+        procs: &ProcessMap,
+        names: &HashMap<u32, String>,
+        unavailable: &HashSet<&str>,
+    ) -> Vec<(String, u32, String)> {
+        let pid_match = self.pid_match(procs);
+        let display = || {
+            self.name
+                .as_ref()
+                .or(self.command.as_ref())
+                .or(self.service.as_ref())
+                .or(self.pidfile.as_ref())
+                .cloned()
+                .unwrap_or_default()
+        };
+        if let Some(pid) = pid_match {
+            return vec![(
+                self.name.clone().or_else(|| names.get(&pid).cloned()).unwrap_or_else(display),
+                pid,
+                String::new(),
+            )];
+        }
+        let mut matches = if let Some(cmd) = &self.command {
+            procs.services_by_cmd(cmd)
+        } else if let Some(pattern) = &self.service {
+            let re = regex::Regex::new(&format!(r"\A(?:{pattern})\z"));
+            names
+                .iter()
+                .filter(|(_, name)| re.as_ref().is_ok_and(|r| r.is_match(name)))
+                .map(|(pid, _)| *pid)
+                .collect()
+        } else if let Some(name) = &self.name {
+            names
+                .iter()
+                .filter(|(_, candidate)| match_name(candidate) == match_name(name))
+                .map(|(pid, _)| *pid)
+                .collect()
+        } else {
+            vec![]
+        };
+        matches.sort_unstable();
+        matches.dedup();
+        if matches.is_empty() {
+            let message = unavailable
+                .iter()
+                .find(|runtime| self.selects_runtime(runtime, procs))
+                .map(|runtime| format!("{runtime} lookup failed"))
+                .unwrap_or_else(|| "service not running".into());
+            return if self.required { vec![(display(), 0, message)] } else { vec![] };
+        }
+        let warning = if let Some(pidfile) = &self.pidfile {
+            format!("invalid PID file {pidfile}")
+        } else if matches.len() > 1 && !self.multiple {
+            "multiple matching processes".into()
+        } else {
+            String::new()
+        };
+        matches
+            .into_iter()
+            .map(|pid| {
+                (
+                    self.name.clone().or_else(|| names.get(&pid).cloned()).unwrap_or_else(display),
+                    pid,
+                    warning.clone(),
+                )
+            })
+            .collect()
+    }
+}
+
+fn match_name(name: &str) -> &str {
+    name.split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("")
 }
 
 #[derive(Debug, Deserialize)]
@@ -112,8 +177,26 @@ impl Config {
         }
     }
 
-    pub fn service_matches(&self, procs: &ProcessMap) -> Vec<(&String, u32, String)> {
-        self.services.iter().flat_map(|item| item.matches(procs)).collect()
+    pub fn needs_runtime(&self, runtime: &str, procs: &ProcessMap) -> bool {
+        self.services.iter().any(|item| item.selects_runtime(runtime, procs))
+    }
+
+    pub fn needs_service_names(&self, procs: &ProcessMap) -> bool {
+        self.services
+            .iter()
+            .any(|item| item.name.is_none() || (item.pid_match(procs).is_none() && item.command.is_none()))
+    }
+
+    pub fn service_matches(
+        &self,
+        procs: &ProcessMap,
+        names: &HashMap<u32, String>,
+        unavailable: &HashSet<&str>,
+    ) -> Vec<(String, u32, String)> {
+        self.services
+            .iter()
+            .flat_map(|item| item.matches(procs, names, unavailable))
+            .collect()
     }
 }
 
@@ -145,7 +228,7 @@ fn parse_legacy(path: &Path) -> Result<Vec<Service>, Error> {
             let required = !title.starts_with(['-', '*']);
             let multiple = title.starts_with(['+', '*']);
             let command = (!cmd.is_empty()).then_some(cmd);
-            items.push(Service { name, required, multiple, pidfile, command });
+            items.push(Service { name: Some(name), required, multiple, pidfile, command, service: None });
         }
     }
     Ok(items)
@@ -153,7 +236,21 @@ fn parse_legacy(path: &Path) -> Result<Vec<Service>, Error> {
 
 fn parse_toml(path: &Path) -> Result<Config, Error> {
     let data = read_to_string(path)?;
-    toml::from_str(&data).map_err(|e| Error::new(ErrorKind::InvalidData, e))
+    let config: Config = toml::from_str(&data).map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
+    for service in &config.services {
+        if service.name.is_none() && service.pidfile.is_none() && service.command.is_none() && service.service.is_none()
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "service needs a name, pidfile, command, or service selector",
+            ));
+        }
+        if let Some(pattern) = &service.service {
+            regex::Regex::new(&format!(r"\A(?:{pattern})\z"))
+                .map_err(|e| Error::new(ErrorKind::InvalidData, format!("invalid service regex: {e}")))?;
+        }
+    }
+    Ok(config)
 }
 
 fn missing(msg: &str) -> Error {
@@ -174,37 +271,39 @@ fn locate() -> Result<Vec<PathBuf>, Error> {
     let alt1 = env::current_exe()?;
     let alt2 = env::current_dir()?;
     for dir in alt1.ancestors().skip(1).chain(alt2.ancestors()) {
-        let path = dir.join("upstate.toml");
-        if path.is_file() {
-            return Ok(vec![path]);
-        }
-        let path = dir.join("etc/upstate.toml");
-        if path.is_file() {
-            return Ok(vec![path]);
-        }
-        let path = dir.join("upstate.conf");
-        if path.is_file() {
-            return Ok(vec![path]);
-        }
-        let path = dir.join("etc/upstate.conf");
-        if path.is_file() {
-            return Ok(vec![path]);
-        }
-        let path = dir.join("etc/upstate.toml.d");
-        if path.is_dir() {
-            return locate_files(path);
-        }
-        let path = dir.join("etc/upstate.conf.d");
-        if path.is_dir() {
-            return locate_files(path);
+        if let Some(paths) = locate_in(dir)? {
+            return Ok(paths);
         }
     }
     Err(missing("no upstate config found"))
 }
 
+fn locate_in(dir: &Path) -> Result<Option<Vec<PathBuf>>, Error> {
+    for relative in [
+        "upstate.toml",
+        "etc/upstate.toml",
+        "etc/upstate.toml.d",
+        "upstate.conf",
+        "etc/upstate.conf",
+        "etc/upstate.conf.d",
+    ] {
+        let path = dir.join(relative);
+        if path.is_file() {
+            return Ok(Some(vec![path]));
+        }
+        if path.is_dir() && relative.ends_with(".d") {
+            return locate_files(path).map(Some);
+        }
+    }
+    Ok(None)
+}
+
 fn locate_files(path: PathBuf) -> Result<Vec<PathBuf>, Error> {
     let paths = path.read_dir()?.filter_map(|e| e.ok()).map(|e| e.path());
     let mut files: Vec<_> = paths.filter(|p| p.is_file()).collect();
+    if files.iter().any(|p| p.extension().is_some_and(|extension| extension == "toml")) {
+        files.retain(|p| p.extension().is_some_and(|extension| extension == "toml"));
+    }
     files.sort();
     Ok(files)
 }
@@ -218,6 +317,28 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            loop {
+                let id = TEMP_ID.fetch_add(1, Ordering::Relaxed);
+                let path = env::temp_dir().join(format!("upstate-conf-test-{}-{id}", std::process::id()));
+                match std::fs::create_dir(&path) {
+                    Ok(()) => return Self(path),
+                    Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+                    Err(error) => panic!("failed to create test directory: {error}"),
+                }
+            }
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
 
     struct TempFile(PathBuf);
 
@@ -257,83 +378,39 @@ mod tests {
         ])
     }
 
-    fn etc_dir() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("etc")
-    }
+    #[test]
+    fn toml_takes_precedence_over_legacy_configuration() {
+        let temp = TempDir::new();
+        let etc = temp.0.join("etc");
+        std::fs::create_dir(&etc).unwrap();
+        let legacy = etc.join("upstate.conf");
+        std::fs::write(&legacy, "legacy -\n").unwrap();
+        let toml_dir = etc.join("upstate.toml.d");
+        std::fs::create_dir(&toml_dir).unwrap();
+        let toml = toml_dir.join("service.toml");
+        std::fs::write(&toml, "[[services]]\nname = 'toml'\n").unwrap();
+        assert_eq!(locate_in(&temp.0).unwrap(), Some(vec![toml.clone()]));
 
-    fn parse_legacy_path(path: &Path) -> Vec<Service> {
-        parse_legacy(path).unwrap()
-    }
+        let toml_file = etc.join("upstate.toml");
+        std::fs::write(&toml_file, "[[services]]\nname = 'file'\n").unwrap();
+        assert_eq!(locate_in(&temp.0).unwrap(), Some(vec![toml_file]));
 
-    fn parse_toml_path(path: &Path) -> Vec<Service> {
-        parse_toml(path).unwrap().services
+        std::fs::write(toml_dir.join("legacy.conf"), "legacy -\n").unwrap();
+        assert_eq!(locate_files(toml_dir).unwrap(), vec![toml]);
     }
 
     #[test]
-    fn test_00_system_default_roundtrip() {
-        let legacy = etc_dir().join("upstate.conf.d/00-system-default");
-        let toml = etc_dir().join("upstate.toml.d/00-system-default.toml");
-        let legacy_items = parse_legacy_path(&legacy);
-        let toml_items = parse_toml_path(&toml);
-        assert_eq!(legacy_items, toml_items, "00-system-default mapping mismatch");
-    }
-
-    #[test]
-    fn test_10_system_required_roundtrip() {
-        let legacy = etc_dir().join("upstate.conf.d/10-system-required");
-        let toml = etc_dir().join("upstate.toml.d/10-system-required.toml");
-        let legacy_items = parse_legacy_path(&legacy);
-        let toml_items = parse_toml_path(&toml);
-        assert_eq!(legacy_items, toml_items, "10-system-required mapping mismatch");
-    }
-
-    #[test]
-    fn test_20_docker_roundtrip() {
-        let legacy = etc_dir().join("upstate.conf.d/20-docker");
-        let toml = etc_dir().join("upstate.toml.d/20-docker.toml");
-        let legacy_items = parse_legacy_path(&legacy);
-        let toml_items = parse_toml_path(&toml);
-        assert_eq!(legacy_items, toml_items, "20-docker mapping mismatch");
-    }
-
-    #[test]
-    fn test_90_local_roundtrip() {
-        let legacy = etc_dir().join("upstate.conf.d/90-local");
-        let toml = etc_dir().join("upstate.toml.d/90-local.toml");
-        let legacy_items = parse_legacy_path(&legacy);
-        let toml_items = parse_toml_path(&toml);
-        assert_eq!(legacy_items, toml_items, "90-local mapping mismatch");
-    }
-
-    #[test]
-    fn test_global_defaults() {
-        let path = etc_dir().join("upstate.toml.d/00-system-default.toml");
-        let config = parse_toml(&path).unwrap();
-        assert_eq!(config.format, "text");
-        assert_eq!(config.display_summary, SummaryDisplay::All);
-        assert_eq!(config.display_services, ServiceDisplay::All);
-        assert_eq!(config.sort, None);
-        assert_eq!(config.limit, None);
-    }
-
-    #[test]
-    fn test_global_custom() {
-        let toml = r#"
-format = "json"
-display_summary = "none"
-display_services = "required"
-sort = "rss"
-limit = 10
-
-[[services]]
-name = "test"
-"#;
-        let config: Config = toml::from_str(toml).unwrap();
-        assert_eq!(config.format, "json");
-        assert_eq!(config.display_summary, SummaryDisplay::None);
-        assert_eq!(config.display_services, ServiceDisplay::Required);
-        assert_eq!(config.sort, Some(SortBy::Rss));
-        assert_eq!(config.limit, Some(10));
+    fn legacy_options_and_selectors_are_preserved() {
+        let file = TempFile::new("# comment\n-worker /run/worker.pid worker --serve\n*cache - cache\n");
+        let services = parse_legacy(file.path()).unwrap();
+        assert_eq!(services.len(), 2);
+        assert_eq!(services[0].name.as_deref(), Some("worker"));
+        assert!(!services[0].required && !services[0].multiple);
+        assert_eq!(services[0].pidfile.as_deref(), Some("/run/worker.pid"));
+        assert_eq!(services[0].command.as_deref(), Some("worker --serve"));
+        assert!(!services[1].required && services[1].multiple);
+        assert!(services[1].pidfile.is_none());
+        assert_eq!(services[1].command.as_deref(), Some("cache"));
     }
 
     #[test]
@@ -342,24 +419,24 @@ name = "test"
         let required: Service = toml::from_str("name = 'required'").unwrap();
         let optional: Service = toml::from_str("name = 'optional'\nrequired = false").unwrap();
 
-        let required_matches = required.matches(&processes);
+        let required_matches = required.matches(&processes, &HashMap::new(), &HashSet::new());
         assert_eq!(required_matches.len(), 1);
         assert_eq!(required_matches[0].1, 0);
         assert_eq!(required_matches[0].2, "service not running");
-        assert!(optional.matches(&processes).is_empty());
+        assert!(optional.matches(&processes, &HashMap::new(), &HashSet::new()).is_empty());
     }
 
     #[test]
     fn multiple_command_matches_warn_unless_multiple_is_allowed() {
         let processes = process_fixture();
-        let warning: Service = toml::from_str("name = 'worker'").unwrap();
-        let allowed: Service = toml::from_str("name = 'worker'\nmultiple = true").unwrap();
+        let warning: Service = toml::from_str("name = 'worker'\ncommand = 'worker'").unwrap();
+        let allowed: Service = toml::from_str("name = 'worker'\ncommand = 'worker'\nmultiple = true").unwrap();
 
-        let warning_matches = warning.matches(&processes);
+        let warning_matches = warning.matches(&processes, &HashMap::new(), &HashSet::new());
         assert_eq!(warning_matches.iter().map(|item| item.1).collect::<Vec<_>>(), vec![2, 4]);
         assert!(warning_matches.iter().all(|item| item.2 == "multiple matching processes"));
 
-        let allowed_matches = allowed.matches(&processes);
+        let allowed_matches = allowed.matches(&processes, &HashMap::new(), &HashSet::new());
         assert_eq!(allowed_matches.iter().map(|item| item.1).collect::<Vec<_>>(), vec![2, 4]);
         assert!(allowed_matches.iter().all(|item| item.2.is_empty()));
     }
@@ -371,7 +448,7 @@ name = "test"
         let service: Service =
             toml::from_str(&format!("name = 'worker'\npidfile = '{}'", pidfile.path().display())).unwrap();
 
-        let matches = service.matches(&processes);
+        let matches = service.matches(&processes, &HashMap::new(), &HashSet::new());
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].1, 2);
         assert!(matches[0].2.is_empty());
@@ -385,12 +462,110 @@ name = "test"
         remove_file(missing_pidfile.path()).unwrap();
 
         for pidfile in [&invalid_pidfile, &missing_pidfile] {
-            let service: Service =
-                toml::from_str(&format!("name = 'worker'\npidfile = '{}'", pidfile.path().display())).unwrap();
-            let matches = service.matches(&processes);
+            let service: Service = toml::from_str(&format!(
+                "name = 'worker'\ncommand = 'worker'\npidfile = '{}'",
+                pidfile.path().display()
+            ))
+            .unwrap();
+            let matches = service.matches(&processes, &HashMap::new(), &HashSet::new());
             assert_eq!(matches.iter().map(|item| item.1).collect::<Vec<_>>(), vec![2, 4]);
             let expected = format!("invalid PID file {}", pidfile.path().display());
             assert!(matches.iter().all(|item| item.2 == expected));
         }
+    }
+
+    #[test]
+    fn service_regex_is_whole_identity_and_name_is_exact() {
+        let processes = process_fixture();
+        let names = [(2, "docker/postfix-a".to_string()), (4, "docker/postfix-b".to_string())]
+            .into_iter()
+            .collect();
+        let regex: Service = toml::from_str("service = 'docker/postfix-.*'\nmultiple = true").unwrap();
+        let matches = regex.matches(&processes, &names, &HashSet::new());
+        assert_eq!(
+            matches.iter().map(|m| (&*m.0, m.1)).collect::<Vec<_>>(),
+            vec![("docker/postfix-a", 2), ("docker/postfix-b", 4)]
+        );
+        let partial: Service = toml::from_str("service = 'postfix'").unwrap();
+        assert_eq!(partial.matches(&processes, &names, &HashSet::new())[0].1, 0);
+        let exact: Service = toml::from_str("name = 'docker/postfix-a'").unwrap();
+        assert_eq!(exact.matches(&processes, &names, &HashSet::new())[0].1, 2);
+        let literal: Service = toml::from_str("name = 'docker/postfix-.*'").unwrap();
+        assert_eq!(literal.matches(&processes, &names, &HashSet::new())[0].1, 0);
+    }
+
+    #[test]
+    fn name_matching_uses_exact_basename_without_arguments() {
+        let processes = ProcessMap::from_test_records(&[
+            (1, None, "init", 0, 0),
+            (2, Some(1), "", 0, 0),
+            (3, Some(1), "", 0, 0),
+            (4, Some(1), "", 0, 0),
+            (5, Some(1), "", 0, 0),
+        ]);
+        let names = [
+            (2, "systemd/sshd".to_string()),
+            (3, "docker/sshd".to_string()),
+            (4, "/usr/sbin/sshd --foreground".to_string()),
+            (5, "systemd/sshd-whatever".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        for name in ["sshd", "systemd/sshd"] {
+            let service: Service = toml::from_str(&format!("name = '{name}'\nmultiple = true")).unwrap();
+            let pids = service.matches(&processes, &names, &HashSet::new());
+            assert_eq!(pids.iter().map(|item| item.1).collect::<Vec<_>>(), vec![2, 3, 4]);
+        }
+    }
+
+    #[test]
+    fn selector_priority_and_pidfile_fallback_do_not_try_lower_rules() {
+        let processes = process_fixture();
+        let names = [(2, "systemd/worker".to_string())].into_iter().collect();
+        let pidfile = TempFile::new("invalid\n");
+        let service: Service = toml::from_str(&format!(
+            "name = 'systemd/worker'\npidfile = '{}'\ncommand = 'not-found'\nservice = 'systemd/worker'",
+            pidfile.path().display()
+        ))
+        .unwrap();
+        assert_eq!(service.matches(&processes, &names, &HashSet::new())[0].1, 0);
+        let service: Service = toml::from_str(&format!(
+            "name = 'systemd/worker'\npidfile = '{}'\nservice = 'systemd/.*'",
+            pidfile.path().display()
+        ))
+        .unwrap();
+        let matches = service.matches(&processes, &names, &HashSet::new());
+        assert_eq!(matches[0].1, 2);
+        assert!(matches[0].2.starts_with("invalid PID file"));
+        let service: Service = toml::from_str("name = 'systemd/worker'\nservice = 'missing'").unwrap();
+        assert_eq!(service.matches(&processes, &names, &HashSet::new())[0].1, 0);
+    }
+
+    #[test]
+    fn pidfile_only_reports_missing_without_panicking() {
+        let processes = process_fixture();
+        let pidfile = TempFile::new("invalid\n");
+        let service: Service = toml::from_str(&format!("pidfile = '{}'", pidfile.path().display())).unwrap();
+        let matches = service.matches(&processes, &HashMap::new(), &HashSet::new());
+        assert_eq!(matches[0].0, pidfile.path().display().to_string());
+        assert_eq!(matches[0].1, 0);
+    }
+
+    #[test]
+    fn rejects_invalid_service_configuration() {
+        for contents in ["[[services]]\n", "[[services]]\nservice = '['\n"] {
+            let file = TempFile::new(contents);
+            assert_eq!(parse_toml(file.path()).unwrap_err().kind(), ErrorKind::InvalidData);
+        }
+    }
+
+    #[test]
+    fn required_named_runtime_lookup_failure_is_distinct_from_absence() {
+        let processes = process_fixture();
+        let service: Service = toml::from_str("service = '^docker/postfix-.*'").unwrap();
+        let unavailable = ["docker"].into_iter().collect();
+        assert!(service.selects_runtime("docker", &processes));
+        let matches = service.matches(&processes, &HashMap::new(), &unavailable);
+        assert_eq!(matches[0].2, "docker lookup failed");
     }
 }

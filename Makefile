@@ -32,6 +32,7 @@ run:
 
 # Build local binary
 build:
+	awk 'FNR == 1 && NR > 1 { print "" } { print }' etc/upstate.toml.d/*.toml > etc/upstate.toml
 	cargo build --release
 
 # Build multi-architecture binaries

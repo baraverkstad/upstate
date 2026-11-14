@@ -1,73 +1,69 @@
 # Common system services
 
 [[services]]
-name = "sys/agetty"
-command = "/sbin/agetty"
-required = false
-multiple = true
-
-[[services]]
-name = "sys/cron"
-pidfile = "/var/run/crond.pid"
-required = false
-
-[[services]]
-name = "sys/dbus-daemon"
-command = "(^|/|@)dbus-daemon"
-required = false
-multiple = true
-
-[[services]]
-name = "sys/dhcpcd"
-pidfile = "/var/run/dhcpcd.pid"
-required = false
-
-[[services]]
-name = "sys/networkd-disp"
-command = "networkd-dispatcher"
-required = false
-
-[[services]]
-name = "sys/rsyslog"
-command = "rsyslogd"
-required = false
-
-[[services]]
-name = "sys/systemd"
+name = "systemd"
 command = "systemd --user"
 required = false
 
 [[services]]
-name = "sys/systemd-journal"
-command = "systemd-journal"
+name = "systemd/getty"
+service = "systemd/(?:console-getty|(?:serial-|container-)?getty@.*)"
+required = false
+multiple = true
+
+[[services]]
+name = "systemd/cron"
+service = "systemd/cron(?:d)?"
 required = false
 
 [[services]]
-name = "sys/systemd-logind"
-command = "systemd-logind"
+name = "systemd/dbus"
+service = "systemd/dbus(?:-broker)?"
+required = false
+multiple = true
+
+[[services]]
+service = "systemd/dhcpcd"
 required = false
 
 [[services]]
-name = "sys/systemd-network"
-command = "systemd-network"
+service = "systemd/networkd-dispatcher"
 required = false
 
 [[services]]
-name = "sys/systemd-resolve"
-command = "systemd-resolve"
+service = "systemd/rsyslog"
 required = false
 
 [[services]]
-name = "sys/systemd-timesyncd"
-command = "systemd-timesyncd"
+name = "systemd/journald"
+service = "systemd/systemd-journald"
 required = false
 
 [[services]]
-name = "sys/systemd-udevd"
-command = "systemd-udevd"
+name = "systemd/logind"
+service = "systemd/systemd-logind"
 required = false
 
 [[services]]
-name = "sys/uuidd"
-command = "/usr/sbin/uuidd"
+name = "systemd/networkd"
+service = "systemd/systemd-networkd"
+required = false
+
+[[services]]
+name = "systemd/resolved"
+service = "systemd/systemd-resolved"
+required = false
+
+[[services]]
+name = "systemd/timesyncd"
+service = "systemd/systemd-timesyncd"
+required = false
+
+[[services]]
+name = "systemd/udevd"
+service = "systemd/systemd-udevd"
+required = false
+
+[[services]]
+service = "systemd/uuidd"
 required = false

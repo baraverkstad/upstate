@@ -2,12 +2,12 @@
 
 [[services]]
 name = "sshd"
-pidfile = "/var/run/sshd.pid"
+service = "systemd/ssh(?:d)?"
 
 [[services]]
 name = "nginx"
-pidfile = "/var/run/nginx.pid"
+service = "systemd/nginx"
 
 [[services]]
 name = "mysql"
-pidfile = "/var/run/mysqld/mysqld.pid"
+service = "systemd/(?:mysql|mysqld|mariadb)"

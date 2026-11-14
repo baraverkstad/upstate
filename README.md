@@ -6,7 +6,7 @@ the existence of a number of configured processes. A short output example:
 ```
     loadavg:  0.06 0.04 0.00             up 264 days ∙ 192 processes ∙ 1 cores
     memory:   64 MB (6.6%) avail         917 MB used ∙ 981 MB total
-    storage:  16.0 GB (66.6%) free       6.8 GB used ∙ 24.1 GB total ∙ on /
+    storage:  16.0 GB (66.6%) free       8.1 GB used ∙ 24.1 GB total ∙ on /
     ● system/cron [297]                  1 MB rss ∙ up 264 days ∙ cpu 00:01:38
     ● ntp [1402230]                      2 MB rss ∙ up 159 days ∙ cpu 00:34:48
     ● sshd [1975344]                     23 MB rss ∙ up 108 days ∙ cpu 00:00:00
@@ -15,9 +15,8 @@ the existence of a number of configured processes. A short output example:
 On Linux, the complete report uses cgroup v2 metadata to name unconfigured
 systemd services, machines and recognized containers. For Docker and Podman
 containers, Upstate tries to look up a name using the corresponding CLI. If the
-lookup fails, it uses a short ID, such as `podman/856cda05dc87`. If
-identification fails, Upstate uses the process name. Configured service names
-and matching are unchanged.
+lookup fails, it uses a short ID. If identification fails, Upstate uses the
+process name.
 
 ## Usage
 
@@ -34,7 +33,7 @@ and matching are unchanged.
       --json        Print the report in JSON output format.
 
     Returns:
-      Non-zero if one or more configured services weren't found.
+      Non-zero if one or more required services weren't found.
 
     Files:
       etc/upstate.toml
@@ -53,6 +52,10 @@ The easiest installation is to use the installer script:
 
 As an alternative, the `./install.sh` script can also be run directly from an
 unpacked download directory.
+
+The installer does not set up a configuration. Create one for your system, or
+copy and edit the partial configuration from
+`/usr/local/share/upstate/upstate.toml.d/` to `/etc/upstate.toml.d/`.
 
 A third option is to manually copy the `upstate` binary, `man/man1/upstate.1`
 and `etc/upstate.toml.d/` to their desired locations on the server.
@@ -77,14 +80,14 @@ configuration.
 
 The configuration search order is:
 
-1. `etc/upstate.toml`
-2. `etc/upstate.conf` (legacy format)
-3. `etc/upstate.toml.d/` (lexical order)
+1. `upstate.toml` or `etc/upstate.toml`
+2. `etc/upstate.toml.d/` (lexical order)
+3. `upstate.conf` or `etc/upstate.conf` (legacy format)
 4. `etc/upstate.conf.d/` (legacy format, lexical order)
 
-The first matching location is used — later locations are ignored. If both
-`etc/upstate.toml.d/` and `etc/upstate.conf.d/` exist, only the TOML directory
-is read.
+At each search location, the first match is used. TOML takes precedence over
+legacy configuration; in a mixed directory, only TOML files are read. An
+explicit file selected with `UPSTATE_CONF` is used as given.
 
 ### Configuration Format
 
@@ -103,28 +106,33 @@ sort = "cpu"                   # sort services by: cpu, rss, or uptime (default:
 limit = 20                     # max number of services shown (default: unlimited)
 ```
 
-Each service has a `name` and optionally a `pidfile`, `command`, `required`, or
-`multiple` field:
+Each service can specify a `name`, `pidfile`, `command`, or `service` selector,
+as well as `required` and `multiple` options:
 
 ```toml
 [[services]]
-name = "sshd"                  # service name (used in output)
-pidfile = "/var/run/sshd.pid"  # path to PID file (optional)
+name = "sys/cron"              # display name
+service = "systemd/cron"       # whole service identity, as a regex
 
 [[services]]
-name = "cron"
-pidfile = "/var/run/crond.pid"
-required = false               # service is optional (default: true)
+service = "docker/postfix-.*"  # match multiple container names
+multiple = true                # allow multiple matches (default: false)
 
 [[services]]
 name = "my-service"
+pidfile = "/var/run/my-service.pid"
 command = "my-daemon --flag"   # match by command regex (optional)
-required = false               # service is optional
-multiple = true                # allow multiple matches (default: false)
+required = false               # service is optional (default: true)
 ```
 
-Either `pidfile` or `command` may be omitted. If both are present, the PID file
-is checked first and the command is used as fallback.
+Upstate uses the first configured matching field in this order:
+
+- `pidfile`: Match a running process by PID. If this fails, try the next field.
+- `command`: Match the process command line using a regular expression.
+- `service`: Match the full service name using a regular expression.
+- `name`: Match exactly after removing paths, namespaces, and arguments.
+
+A configured `name` is also used as the display label.
 
 ### Legacy Format
 
@@ -139,19 +147,18 @@ file and an optional command-line argument to match:
     -rsyslog        /var/run/rsyslogd.pid
 ```
 
-Processes with a leading `-` character in the name are optional. These are
-omitted in `--limited` report and always ignored if missing.
+Processes with a leading `-` character in the name are optional and ignored if
+missing.
 
 Processes with a leading `+` character in the name may match multiple processes
 (at least one).
 
 Processes with a leading `*` character in the name are optional, but may match
-multiple processes. These are omitted in `--limited` report and always ignored
-if missing.
+multiple processes.
 
-A pid file specified as `-` forces process lookup by either name or command-line
-match. Process lookup is also made in a similar way if the pid file didn't exist
-or didn't match a running process.
+A PID file specified as `-` matches on the command if present, or a normalized
+name match otherwise. The same fallback is used if the PID file is missing or
+does not identify a running process.
 
 ## See Also
 

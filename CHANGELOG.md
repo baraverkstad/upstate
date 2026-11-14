@@ -10,6 +10,8 @@ _Lists all notable user-visible changes to this project._
   JSON output
 - Added Linux service, machine and container names from cgroups
 - Added Docker and Podman container name lookup for unconfigured services
+- Added service-name matching to configuration
+- Changed name-only checks to exact match of process or service name
 - Changed machine memory from `free`, `rss`, `cache` to `avail`, `used`
 - Changed `--json` output to minified format for .jsonl compatibility
 - Changed default config for `dbus-daemon` to match real-world systems

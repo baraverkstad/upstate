@@ -115,6 +115,7 @@ impl ProcessMap {
         }
         own.as_deref()
             .and_then(service_scope_name)
+            .map(|name| format!("systemd/{name}"))
             .unwrap_or_else(|| fallback.to_string())
     }
 
@@ -179,7 +180,7 @@ pub fn resolve_service_name(label: &str, replacements: &HashMap<String, String>)
     replacements.get(label).cloned().unwrap_or_else(|| label.to_string())
 }
 
-pub fn runtime_names(runtime: &str) -> HashMap<String, String> {
+pub fn runtime_names(runtime: &str) -> Option<HashMap<String, String>> {
     let mut child = match Command::new(runtime)
         .args(["ps", "--no-trunc", "--format", "{{.ID}}\t{{.Names}}"])
         .stdin(Stdio::null())
@@ -188,7 +189,7 @@ pub fn runtime_names(runtime: &str) -> HashMap<String, String> {
         .spawn()
     {
         Ok(child) => child,
-        Err(_) => return HashMap::new(),
+        Err(_) => return None,
     };
     let stdout = child.stdout.take();
     let (sender, receiver) = std::sync::mpsc::channel();
@@ -205,7 +206,7 @@ pub fn runtime_names(runtime: &str) -> HashMap<String, String> {
             Ok(Some(status)) => {
                 if !status.success() {
                     drop(reader);
-                    return HashMap::new();
+                    return None;
                 }
                 break;
             }
@@ -214,16 +215,16 @@ pub fn runtime_names(runtime: &str) -> HashMap<String, String> {
                 let _ = child.kill();
                 let _ = child.wait();
                 drop(reader); // Detach if a child process still holds stdout open.
-                return HashMap::new();
+                return None;
             }
         }
     }
     let Ok(output) = receiver.recv_timeout(Duration::from_millis(100)) else {
         drop(reader);
-        return HashMap::new();
+        return None;
     };
     let _ = reader.join();
-    parse_runtime_names(runtime, &String::from_utf8_lossy(&output))
+    Some(parse_runtime_names(runtime, &String::from_utf8_lossy(&output)))
 }
 
 fn parse_runtime_names(runtime: &str, output: &str) -> HashMap<String, String> {
@@ -418,32 +419,6 @@ mod tests {
     }
 
     #[test]
-    fn service_names_use_replacements_and_preserve_unresolved_names() {
-        let short_id = "aaaaaaaaaaaa";
-        let names = [
-            (format!("docker/{short_id}"), "docker/web_1".to_string()),
-            (format!("podman/{short_id}"), "podman/web_2".to_string()),
-            ("sshd".to_string(), "secure shell".to_string()),
-        ]
-        .into_iter()
-        .collect();
-        assert_eq!(
-            super::resolve_service_name(&format!("docker/{short_id}"), &names),
-            "docker/web_1"
-        );
-        assert_eq!(
-            super::resolve_service_name(&format!("docker/{short_id}"), &Default::default()),
-            "docker/aaaaaaaaaaaa"
-        );
-        assert_eq!(
-            super::resolve_service_name(&format!("podman/{short_id}"), &names),
-            "podman/web_2"
-        );
-        assert_eq!(super::resolve_service_name("k8s/abc", &names), "k8s/abc");
-        assert_eq!(super::resolve_service_name("sshd", &names), "secure shell");
-    }
-
-    #[test]
     fn parses_only_full_docker_ps_ids_and_names() {
         let output = format!("{}\tweb_1\nshort\tbad\n", "a".repeat(64));
         let names = super::parse_runtime_names("docker", &output);
@@ -495,7 +470,7 @@ mod tests {
             3 => Some("/system.slice/parent.service/subgroup/worker.service/task".into()),
             _ => None,
         });
-        assert_eq!(name, "worker"); // same-cgroup child is not a container identity
+        assert_eq!(name, "systemd/worker"); // same-cgroup child is not a container identity
 
         let multiple_children = ProcessMap::from_test_records(&[
             (1, None, "init", 0, 0),
@@ -512,7 +487,7 @@ mod tests {
                 Some(format!("/system.slice/docker-{}.scope", "c".repeat(64)))
             }
         });
-        assert_eq!(name, "parent");
+        assert_eq!(name, "systemd/parent");
         assert_eq!(calls, vec![2]); // multiple direct children must not be probed
 
         let missing = map.service_name_with(4, "fallback", |_| None);

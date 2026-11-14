@@ -1,0 +1,105 @@
+# Common system services
+
+[[services]]
+name = "systemd"
+command = "systemd --user"
+required = false
+
+[[services]]
+name = "systemd/getty"
+service = "systemd/(?:console-getty|(?:serial-|container-)?getty@.*)"
+required = false
+multiple = true
+
+[[services]]
+name = "systemd/cron"
+service = "systemd/cron(?:d)?"
+required = false
+
+[[services]]
+name = "systemd/dbus"
+service = "systemd/dbus(?:-broker)?"
+required = false
+multiple = true
+
+[[services]]
+service = "systemd/dhcpcd"
+required = false
+
+[[services]]
+service = "systemd/networkd-dispatcher"
+required = false
+
+[[services]]
+service = "systemd/rsyslog"
+required = false
+
+[[services]]
+name = "systemd/journald"
+service = "systemd/systemd-journald"
+required = false
+
+[[services]]
+name = "systemd/logind"
+service = "systemd/systemd-logind"
+required = false
+
+[[services]]
+name = "systemd/networkd"
+service = "systemd/systemd-networkd"
+required = false
+
+[[services]]
+name = "systemd/resolved"
+service = "systemd/systemd-resolved"
+required = false
+
+[[services]]
+name = "systemd/timesyncd"
+service = "systemd/systemd-timesyncd"
+required = false
+
+[[services]]
+name = "systemd/udevd"
+service = "systemd/systemd-udevd"
+required = false
+
+[[services]]
+service = "systemd/uuidd"
+required = false
+
+# Example required services
+
+[[services]]
+name = "sshd"
+service = "systemd/ssh(?:d)?"
+
+[[services]]
+name = "nginx"
+service = "systemd/nginx"
+
+[[services]]
+name = "mysql"
+service = "systemd/(?:mysql|mysqld|mariadb)"
+
+# Example Docker services
+
+[[services]]
+name = "dockerd"
+service = "systemd/docker"
+required = false
+
+[[services]]
+name = "containerd"
+service = "systemd/containerd"
+required = false
+
+# Example local services
+
+[[services]]
+name = "caddy"
+command = "caddy"
+
+[[services]]
+name = "php"
+command = "php-fpm: master"

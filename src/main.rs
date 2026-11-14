@@ -50,7 +50,7 @@ fn usage() {
           --json        Print the report in JSON output format.
 
         Returns:
-          Non-zero if one or more configured services were missing.
+          Non-zero if one or more required services were missing.
 
         Files:
           etc/upstate.toml
@@ -61,7 +61,17 @@ fn usage() {
 }
 
 fn main() -> Result<(), sysinfo::Error> {
+    if std::env::args().skip(1).any(|arg| arg == "--version") {
+        eprintln!("Upstate ({}, {}, @{})", env!("VERSION"), env!("DATE"), env!("COMMIT"));
+        eprintln!("# Server metrics for man & machine. See --help for details.");
+        process::exit(0);
+    }
     let config = conf::Config::new().unwrap_or_else(|err| {
+        if err.kind() == std::io::ErrorKind::InvalidData {
+            usage();
+            error(err);
+            process::exit(1);
+        }
         warning(err);
         conf::Config::empty()
     });
@@ -79,11 +89,6 @@ fn main() -> Result<(), sysinfo::Error> {
             "--json" => fmt = fmt::Format::json(),
             "--help" | "-h" | "-?" => {
                 usage();
-                process::exit(0);
-            }
-            "--version" => {
-                eprintln!("Upstate ({}, {}, @{})", env!("VERSION"), env!("DATE"), env!("COMMIT"));
-                eprintln!("# Server metrics for man & machine. See --help for details.");
                 process::exit(0);
             }
             s if s.starts_with("--sort=") => {
@@ -292,12 +297,38 @@ fn procsummary(
     let now = time::SystemTime::now();
     let epoch = now.duration_since(time::UNIX_EPOCH).unwrap_or_default().as_secs();
     let procs = proc::ProcessMap::new(sys);
+    let mut services = procs.services();
+    services.sort();
+    let mut names = collections::HashMap::new();
+    if all || conf.needs_service_names(&procs) {
+        for &pid in &services {
+            let Some(process) = sys.process(Pid::from_u32(pid)) else { continue };
+            if process.exe().is_none() && process.memory() == 0 {
+                continue;
+            }
+            names.insert(pid, procs.raw_service_name(pid, process.name().to_str().unwrap_or_default()));
+        }
+    }
+    let mut name_replacements = collections::HashMap::new();
+    let mut unavailable_runtimes = collections::HashSet::new();
+    for runtime in ["docker", "podman"] {
+        if conf.needs_runtime(runtime, &procs) || names.values().any(|name| name.starts_with(&format!("{runtime}/"))) {
+            if let Some(runtime_names) = proc::runtime_names(runtime) {
+                name_replacements.extend(runtime_names);
+            } else {
+                unavailable_runtimes.insert(runtime);
+            }
+        }
+    }
+    for name in names.values_mut() {
+        *name = proc::resolve_service_name(name, &name_replacements);
+    }
     let mut found = vec![];
     let mut items = vec![];
     let mut errors = 0;
 
     // Configured services
-    for (title, pid, err) in conf.service_matches(&procs) {
+    for (title, pid, err) in conf.service_matches(&procs, &names, &unavailable_runtimes) {
         if pid == 0 {
             items.push(ProcItem {
                 pid: 0,
@@ -328,43 +359,24 @@ fn procsummary(
     }
 
     // Other services
-    let mut services = procs.services();
-    services.sort();
-    let mut other_services = vec![];
     for pid in services {
         if all
             && !found.contains(&pid)
+            && let Some(name) = names.get(&pid)
             && let Some(proc) = sys.process(Pid::from_u32(pid))
         {
-            if proc.exe().is_none() && proc.memory() == 0 {
-                // Let's ignore kernel threads
-                continue;
-            }
             let uptime = epoch - proc.start_time();
             let (cputime, rssbytes) = procs.stat(&pid);
-            let raw_name = procs.raw_service_name(pid, proc.name().to_str().unwrap_or_default());
-            other_services.push((pid, raw_name, cputime, rssbytes, uptime));
+            items.push(ProcItem {
+                pid,
+                name: name.clone(),
+                cpu: cputime,
+                rss: rssbytes,
+                uptime,
+                warn: true,
+                msg: String::new(),
+            });
         }
-    }
-    let mut name_replacements = collections::HashMap::new();
-    let has_docker = other_services.iter().any(|(_, name, _, _, _)| name.starts_with("docker/"));
-    if has_docker {
-        name_replacements.extend(proc::runtime_names("docker"));
-    }
-    let has_podman = other_services.iter().any(|(_, name, _, _, _)| name.starts_with("podman/"));
-    if has_podman {
-        name_replacements.extend(proc::runtime_names("podman"));
-    }
-    for (pid, name, cpu, rss, uptime) in other_services {
-        items.push(ProcItem {
-            pid,
-            name: proc::resolve_service_name(&name, &name_replacements),
-            cpu,
-            rss,
-            uptime,
-            warn: true,
-            msg: String::from(""),
-        });
     }
 
     printitems(fmt, items, sort, limit);

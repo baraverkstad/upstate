@@ -2,10 +2,10 @@
 
 [[services]]
 name = "dockerd"
-pidfile = "/var/run/docker.pid"
+service = "systemd/docker"
 required = false
 
 [[services]]
 name = "containerd"
-command = "^/usr/bin/containerd$"
+service = "systemd/containerd"
 required = false
