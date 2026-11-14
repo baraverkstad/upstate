@@ -20,19 +20,10 @@ Keep Upstate small: collect an accurate, useful report quickly.
 - [x] Configure expected services by type and identity, including systemd units
       and Docker/Podman containers, after container name lookup is available.
 - [x] Identify machines in unconfigured service names using cgroup metadata.
-- [ ] Restore global configuration settings (see below).
+- [x] Restore global configuration settings.
 - [ ] Report cgroup memory budgets and headroom. First define whose cgroup is
       reported, inherited limits, and output semantics; keep host memory totals
       distinct.
 
 Docker container state, image details, and image/volume storage accounting are
 out of scope; defer to dedicated tools.
-
-## Global configuration
-
-- The documented `[global]` settings do not take effect. `Config` expects
-  top-level fields, and `Config::new` retains only services when loading files.
-- Define how settings from multiple TOML fragments override each other, while
-  preserving command-line overrides.
-- Verify the documented settings through the configuration loader or CLI, not
-  only by deserializing a TOML string.

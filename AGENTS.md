@@ -18,6 +18,16 @@ orb make clean build test    # build for OrbStack testing on Linux
 
 ## Design Notes
 
-- Every change should leave the code better than you found it. If the answer
-  isn't an unconditional yes, you're not done.
-- Keep Upstate small: collect an accurate, useful report quickly
+- Leave the code better overall. Before finishing, reconsider the complexity
+  introduced and look for a simpler solution.
+- Keep Upstate small: collect an accurate, useful report quickly.
+
+## Testing
+
+- Run `make build test` for changes.
+- For CLI changes, manually exercise affected options, combinations, and
+  modified global configuration defaults.
+- Add automated tests for likely regressions and meaningful corner cases; avoid
+  tests that merely mirror the implementation.
+- Aim to keep test code no larger than application code; reconsider test
+  structure and coverage when it exceeds that.

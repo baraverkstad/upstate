@@ -46,11 +46,11 @@ Exclude services list from output.
 .RE
 \fB--limited\fR
 .RS 4
-Report configured services only.
+Show configured services only.
 .RE
 \fB--complete\fR
 .RS 4
-Report includes all processes (default).
+Show all services (default).
 .RE
 \fB--sort=<key>\fR
 .RS 4
@@ -88,8 +88,8 @@ explicit file selected with \fBUPSTATE_CONF\fR is used as given.
 The TOML configuration files support a \fB[global]\fR section for default
 settings and a \fB[[services]]\fR array of tables for service definitions.
 .sp
-The \fB[global]\fR section configures default behavior and can be overridden
-via command-line options. All fields are optional:
+The \fB[global]\fR section configures default behavior. Later files override
+earlier settings, and command-line options take precedence. All fields are optional:
 
 .nf
     [global]

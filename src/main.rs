@@ -43,8 +43,8 @@ fn usage() {
         Options:
           --no-summary  Exclude machine status from output.
           --no-services Exclude services list from output.
-          --limited     Include machine status and configured services.
-          --complete    Include machine status and all services (default).
+          --limited     Show configured services only.
+          --complete    Show all services (default).
           --sort=<key>  Sort services by cpu, rss, or uptime.
           --limit=<n>   Limit the number of services shown.
           --json        Print the report in JSON output format.
@@ -77,7 +77,11 @@ fn main() -> Result<(), sysinfo::Error> {
     });
     let mut summary = config.display_summary != conf::SummaryDisplay::None;
     let mut services_mode = config.display_services;
-    let mut fmt = if config.format == "json" { fmt::Format::json() } else { fmt::Format::text() };
+    let mut fmt = if config.format == conf::OutputFormat::Json {
+        fmt::Format::json()
+    } else {
+        fmt::Format::text()
+    };
     let mut sort = config.sort;
     let mut limit = config.limit;
     for arg in std::env::args().skip(1) {

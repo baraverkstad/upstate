@@ -26,8 +26,8 @@ process name.
     Options:
       --no-summary  Exclude machine status from output.
       --no-services Exclude services list from output.
-      --limited     Include machine status and configured services.
-      --complete    Include machine status and all services (default).
+      --limited     Show configured services only.
+      --complete    Show all services (default).
       --sort=<key>  Sort services by cpu, rss, or uptime.
       --limit=<n>   Limit the number of services shown.
       --json        Print the report in JSON output format.
@@ -94,8 +94,8 @@ explicit file selected with `UPSTATE_CONF` is used as given.
 The TOML configuration files support a `[global]` section for default settings
 and a `[[services]]` array of tables for service definitions.
 
-The `[global]` section configures default behavior and can be overridden via
-command-line options. All fields are optional:
+The `[global]` section configures default behavior. Later files override earlier
+settings, and command-line options take precedence. All fields are optional:
 
 ```toml
 [global]

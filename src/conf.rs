@@ -137,28 +137,67 @@ fn match_name(name: &str) -> &str {
     name.split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OutputFormat {
+    Text,
+    Json,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct GlobalSettings {
+    format: Option<OutputFormat>,
+    display_summary: Option<SummaryDisplay>,
+    display_services: Option<ServiceDisplay>,
+    sort: Option<SortBy>,
+    limit: Option<usize>,
+}
+
 #[derive(Debug, Deserialize)]
+struct ConfigFragment {
+    #[serde(default)]
+    global: GlobalSettings,
+    #[serde(default)]
+    services: Vec<Service>,
+}
+
+#[derive(Debug)]
 pub struct Config {
-    #[serde(default = "default_format")]
-    pub format: String,
-    #[serde(default = "default_summary_display")]
+    pub format: OutputFormat,
     pub display_summary: SummaryDisplay,
-    #[serde(default = "default_service_display")]
     pub display_services: ServiceDisplay,
-    #[serde(default)]
     pub sort: Option<SortBy>,
-    #[serde(default)]
     pub limit: Option<usize>,
-    #[serde(default)]
     pub services: Vec<Service>,
 }
 
 impl Config {
     pub fn new() -> Result<Config, Error> {
+        Self::load(locate()?)
+    }
+
+    fn load(paths: Vec<PathBuf>) -> Result<Config, Error> {
         let mut merged = Config::empty();
-        for path in locate()? {
+        for path in paths {
             if path.extension().and_then(|e| e.to_str()) == Some("toml") {
-                merged.services.append(&mut parse_toml(&path)?.services);
+                let mut fragment = parse_toml(&path)?;
+                let global = fragment.global;
+                if let Some(value) = global.format {
+                    merged.format = value;
+                }
+                if let Some(value) = global.display_summary {
+                    merged.display_summary = value;
+                }
+                if let Some(value) = global.display_services {
+                    merged.display_services = value;
+                }
+                if let Some(value) = global.sort {
+                    merged.sort = Some(value);
+                }
+                if let Some(value) = global.limit {
+                    merged.limit = Some(value);
+                }
+                merged.services.append(&mut fragment.services);
             } else {
                 merged.services.extend(parse_legacy(&path)?);
             }
@@ -168,7 +207,7 @@ impl Config {
 
     pub fn empty() -> Config {
         Config {
-            format: default_format(),
+            format: OutputFormat::Text,
             display_summary: SummaryDisplay::All,
             display_services: ServiceDisplay::All,
             sort: None,
@@ -204,18 +243,6 @@ fn default_true() -> bool {
     true
 }
 
-fn default_format() -> String {
-    String::from("text")
-}
-
-fn default_summary_display() -> SummaryDisplay {
-    SummaryDisplay::All
-}
-
-fn default_service_display() -> ServiceDisplay {
-    ServiceDisplay::All
-}
-
 fn parse_legacy(path: &Path) -> Result<Vec<Service>, Error> {
     let mut items = vec![];
     for line in read_to_string(path)?.lines() {
@@ -234,9 +261,9 @@ fn parse_legacy(path: &Path) -> Result<Vec<Service>, Error> {
     Ok(items)
 }
 
-fn parse_toml(path: &Path) -> Result<Config, Error> {
+fn parse_toml(path: &Path) -> Result<ConfigFragment, Error> {
     let data = read_to_string(path)?;
-    let config: Config = toml::from_str(&data).map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
+    let config: ConfigFragment = toml::from_str(&data).map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
     for service in &config.services {
         if service.name.is_none() && service.pidfile.is_none() && service.command.is_none() && service.service.is_none()
         {
@@ -397,6 +424,56 @@ mod tests {
 
         std::fs::write(toml_dir.join("legacy.conf"), "legacy -\n").unwrap();
         assert_eq!(locate_files(toml_dir).unwrap(), vec![toml]);
+    }
+
+    #[test]
+    fn global_settings_merge_in_file_order_without_losing_services() {
+        let temp = TempDir::new();
+        std::fs::write(temp.0.join("10-first.toml"), "[global]\nformat = 'json'\ndisplay_summary = 'none'\ndisplay_services = 'required'\nsort = 'cpu'\nlimit = 5\n[[services]]\nname = 'first'\n").unwrap();
+        std::fs::write(
+            temp.0.join("20-next.toml"),
+            "[global]\nsort = 'rss'\nlimit = 0\n[[services]]\nname = 'second'\n",
+        )
+        .unwrap();
+        std::fs::write(temp.0.join("30-empty.toml"), "[[services]]\nname = 'third'\n").unwrap();
+        let config = Config::load(locate_files(temp.0.clone()).unwrap()).unwrap();
+        assert_eq!(config.format, OutputFormat::Json);
+        assert_eq!(config.display_summary, SummaryDisplay::None);
+        assert_eq!(config.display_services, ServiceDisplay::Required);
+        assert_eq!(config.sort, Some(SortBy::Rss));
+        assert_eq!(config.limit, Some(0));
+        assert_eq!(
+            config.services.iter().map(|s| s.name.as_deref().unwrap()).collect::<Vec<_>>(),
+            vec!["first", "second", "third"]
+        );
+    }
+
+    #[test]
+    fn defaults_and_invalid_global_values_are_handled_by_loader() {
+        let temp = TempDir::new();
+        let path = temp.0.join("config.toml");
+        std::fs::write(&path, "").unwrap();
+        let config = Config::load(vec![path.clone()]).unwrap();
+        assert_eq!(config.format, OutputFormat::Text);
+        assert_eq!(config.display_summary, SummaryDisplay::All);
+        assert_eq!(config.display_services, ServiceDisplay::All);
+        assert_eq!(config.sort, None);
+        assert_eq!(config.limit, None);
+        for setting in [
+            "format = 'xml'",
+            "display_summary = 'required'",
+            "display_services = 'invalid'",
+            "sort = 'invalid'",
+            "limit = -1",
+            "limit = '1'",
+        ] {
+            std::fs::write(&path, format!("[global]\n{setting}\n")).unwrap();
+            assert_eq!(
+                Config::load(vec![path.clone()]).unwrap_err().kind(),
+                ErrorKind::InvalidData,
+                "{setting}"
+            );
+        }
     }
 
     #[test]
