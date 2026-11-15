@@ -4,12 +4,13 @@ ARG DATE
 ARG COMMIT
 ARG VERSION
 
-RUN apt-get install -y \
+RUN apt-get update && \
+    apt-get install -y \
         gcc-arm-linux-gnueabihf \
         gcc-aarch64-linux-gnu \
         gcc-x86-64-linux-gnu \
-        musl-tools \
-    && rm -rf /var/lib/apt/lists/*
+        musl-tools && \
+    rm -rf /var/lib/apt/lists/*
 
 RUN rustup target add \
         arm-unknown-linux-gnueabihf \
