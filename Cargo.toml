@@ -5,7 +5,6 @@ authors = ["Per Cederberg <cederberg@gmail.com>"]
 license = "MIT"
 description = "Server metrics for man & machine."
 readme = "README.md"
-homepage = "https://github.com/baraverkstad/upstate"
 repository = "https://github.com/baraverkstad/upstate"
 keywords = ["cli", "json", "metrics", "process", "os", "system", "utility"]
 categories = ["command-line-utilities"]
