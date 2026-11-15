@@ -165,6 +165,11 @@ Upstate uses the first configured matching field in this order:
 - `service`: Match the full service name using a regular expression.
 - `name`: Match exactly after removing paths, namespaces, and arguments.
 
+Regex matching supports Unicode Perl character classes such as `\w`, `\d`, and
+`\s`. Some Unicode property escapes, such as `\p{Greek}`, are not supported.
+Command matching is case-insensitive and uses Unicode case folding; service
+matching is case-sensitive by default.
+
 A configured `name` is also used as the display label.
 
 ### Legacy Format

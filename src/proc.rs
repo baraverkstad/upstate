@@ -423,6 +423,12 @@ mod tests {
     }
 
     #[test]
+    fn command_matching_supports_unicode_case_and_character_classes() {
+        let processes = ProcessMap::from_test_records(&[(1, None, "init", 0, 0), (2, Some(1), "CAFÉ １２", 0, 0)]);
+        assert_eq!(processes.services_by_cmd(r"café\s+\d+"), vec![2]);
+    }
+
+    #[test]
     fn stat_aggregates_descendants_and_returns_zero_for_missing_pid() {
         let processes = processes();
         assert_eq!(processes.stat(&2), (9, 90));

@@ -16,6 +16,7 @@ _Lists all notable user-visible changes to this project._
 - Changed machine memory from `free`, `rss`, `cache` to `avail`, `used`
 - Changed `--json` output to minified format for .jsonl compatibility
 - Changed default config for `dbus-daemon` to match real-world systems
+- Removed Unicode regex property support to reduce binary size
 - Fixed JSON string escaping
 
 ## v2.3 - 2025-12-04

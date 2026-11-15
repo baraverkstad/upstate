@@ -154,6 +154,11 @@ Match the full service name using a regular expression.
 .TP
 \fBname\fR
 Match exactly after removing paths, namespaces, and arguments.
+.PP
+Regex matching supports Unicode Perl character classes such as \fB\\w\fR,
+\fB\\d\fR, and \fB\\s\fR. Some Unicode property escapes, such as
+\fB\\p{Greek}\fR, are not supported. Command matching is case-insensitive and
+uses Unicode case folding; service matching is case-sensitive by default.
 .sp
 A configured \fBname\fR is also used as the display label.
 .SS "Legacy Format"

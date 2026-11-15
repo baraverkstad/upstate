@@ -572,6 +572,14 @@ mod tests {
     }
 
     #[test]
+    fn service_regex_supports_unicode_word_classes() {
+        let processes = process_fixture();
+        let names = [(2, "docker/café".to_string())].into_iter().collect();
+        let service: Service = toml::from_str(r"service = 'docker/\w+'").unwrap();
+        assert_eq!(service.matches(&processes, &names, &HashSet::new())[0].1, 2);
+    }
+
+    #[test]
     fn name_matching_uses_exact_basename_without_arguments() {
         let processes = ProcessMap::from_test_records(&[
             (1, None, "init", 0, 0),
