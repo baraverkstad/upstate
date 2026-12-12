@@ -97,4 +97,4 @@ outdated:
 	@echo "current: $$(rustc --version)"
 	@echo "latest:  $$(curl -sf https://raw.githubusercontent.com/rust-lang/rust/master/RELEASES.md | head -1)"
 	$(LABEL) Rust dependencies
-	cargo outdated
+	@cargo outdated
