@@ -9,6 +9,7 @@ use sysinfo::*;
 
 mod conf;
 mod fmt;
+mod limits;
 mod proc;
 
 #[cfg(test)]
@@ -51,7 +52,7 @@ fn usage() {
           --json        Print the report in JSON output format.
 
         Returns:
-          Non-zero if one or more required services were missing.
+          Non-zero if a required service is missing or a machine check fails.
 
         Files:
           etc/upstate.toml
@@ -128,13 +129,25 @@ fn main() -> Result<(), sysinfo::Error> {
     let sys = System::new_with_specifics(refresh)?;
     let ret = write_report(&mut fmt, |fmt| {
         fmt.json_open("", false, true);
+        let mut load = None;
+        let mut disks = None;
         if summary {
             if fmt.is_json() {
                 machine_identity(fmt);
             }
-            cpusummary(&sys, fmt)?;
+            load = match System::load_average() {
+                Ok(value) => Some(value),
+                Err(_) if config.limits.load.iter().any(Option::is_some) => None,
+                Err(err) => return Err(err),
+            };
+            cpusummary(&sys, fmt, load.as_ref())?;
             memsummary(&sys, fmt);
-            storagesummary(fmt)?;
+            disks = match Disks::new_with_refreshed_list() {
+                Ok(value) => Some(value),
+                Err(_) if !config.limits.storage.is_empty() => None,
+                Err(err) => return Err(err),
+            };
+            storagesummary(fmt, disks.as_ref());
         }
         let mut ret = 0;
         if services_mode != conf::ServiceDisplay::None {
@@ -144,8 +157,17 @@ fn main() -> Result<(), sysinfo::Error> {
         if fmt.is_json() {
             fmt.json_key_str("collected", collected_timestamp());
         }
+        if summary {
+            ret += limits::report(
+                fmt,
+                &config.limits,
+                (sys.available_memory(), sys.total_memory()),
+                load,
+                disks.as_ref(),
+            );
+        }
         fmt.json_close(false);
-        Ok::<_, sysinfo::Error>(ret)
+        Ok::<_, sysinfo::Error>(ret.min(255) as i32)
     })?;
     process::exit(ret);
 }
@@ -212,22 +234,24 @@ fn elapsed(secs: u64) -> String {
     }
 }
 
-fn cpusummary(sys: &System, fmt: &mut fmt::Format) -> Result<(), sysinfo::Error> {
+fn cpusummary(sys: &System, fmt: &mut fmt::Format, loadavg: Option<&LoadAvg>) -> Result<(), sysinfo::Error> {
     let cores = System::physical_core_count().unwrap_or(1);
     let uptime = System::uptime()?;
-    let loadavg = System::load_average()?;
-    let load = format!("{:.2}, {:.2}, {:.2}", loadavg.one, loadavg.five, loadavg.fifteen);
+    let load = loadavg.map(|loadavg| format!("{:.2}, {:.2}, {:.2}", loadavg.one, loadavg.five, loadavg.fifteen));
     let procs = sys.processes().len();
     let detail = [
         format!("up {}", elapsed(uptime)),
         format!("{} processes", procs),
         format!("{} cores", cores),
     ];
-    fmt.text_summary("loadavg:", &load, &detail.join(" \u{2219} "));
+    fmt.text_summary("loadavg:", load.as_deref().unwrap_or("unavailable"), &detail.join(" \u{2219} "));
     fmt.json_key_val("cores", cores);
     fmt.json_key_val("cpus", sys.cpus().len());
     fmt.json_key_val("uptime", uptime);
-    fmt.json_key_val("loadavg", format!("[{}]", load));
+    fmt.json_key_val(
+        "loadavg",
+        load.map(|load| format!("[{load}]")).unwrap_or_else(|| "null".to_string()),
+    );
     fmt.json_key_val("processes", procs);
     Ok(())
 }
@@ -256,12 +280,11 @@ fn memsummary(sys: &System, fmt: &mut fmt::Format) {
     fmt.json_close(false);
 }
 
-fn storagesummary(fmt: &mut fmt::Format) -> Result<(), sysinfo::Error> {
+fn storagesummary(fmt: &mut fmt::Format, disks: Option<&Disks>) {
     let sizefmt = FormatSizeOptions::from(BINARY).decimal_places(1);
     let mut devices = collections::HashSet::new();
     fmt.json_open("storage", true, true);
-    let disks = Disks::new_with_refreshed_list()?;
-    for disk in &disks {
+    for disk in disks.into_iter().flat_map(|disks| disks.iter()) {
         if let DiskKind::Unknown(_) = disk.kind() {
             continue;
         } else if devices.contains(disk.name()) {
@@ -288,7 +311,6 @@ fn storagesummary(fmt: &mut fmt::Format) -> Result<(), sysinfo::Error> {
         fmt.json_close(false);
     }
     fmt.json_close(true);
-    Ok(())
 }
 
 fn procsummary(
@@ -298,7 +320,7 @@ fn procsummary(
     all: bool,
     sort: Option<SortBy>,
     limit: Option<usize>,
-) -> i32 {
+) -> usize {
     let now = time::SystemTime::now();
     let epoch = now.duration_since(time::UNIX_EPOCH).unwrap_or_default().as_secs();
     let procs = proc::ProcessMap::new(sys);

@@ -8,6 +8,9 @@ use serde::Deserialize;
 
 use crate::proc::ProcessMap;
 
+mod limits;
+pub use limits::{Limits, Threshold};
+
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SortBy {
@@ -159,6 +162,8 @@ struct ConfigFragment {
     global: GlobalSettings,
     #[serde(default)]
     services: Vec<Service>,
+    #[serde(default)]
+    limits: limits::LimitsFragment,
 }
 
 #[derive(Debug)]
@@ -169,6 +174,7 @@ pub struct Config {
     pub sort: Option<SortBy>,
     pub limit: Option<usize>,
     pub services: Vec<Service>,
+    pub limits: Limits,
 }
 
 impl Config {
@@ -198,6 +204,7 @@ impl Config {
                     merged.limit = Some(value);
                 }
                 merged.services.append(&mut fragment.services);
+                merged.limits.merge(fragment.limits);
             } else {
                 merged.services.extend(parse_legacy(&path)?);
             }
@@ -213,6 +220,7 @@ impl Config {
             sort: None,
             limit: None,
             services: vec![],
+            limits: Limits::default(),
         }
     }
 

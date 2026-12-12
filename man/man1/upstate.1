@@ -108,7 +108,8 @@ The \fBUPSTATE_CONF\fR environment variable overrides the search with an
 explicit configuration file or directory.
 .SS "TOML Format"
 The TOML configuration files support a \fB[global]\fR section for default
-settings and a \fB[[services]]\fR array of tables for service definitions.
+settings, a \fB[limits]\fR section for machine checks and a
+\fB[[services]]\fR array of tables for service definitions.
 .sp
 The \fB[global]\fR section configures default behavior. Later files override
 earlier settings, and command-line options take precedence. All fields are optional:
@@ -122,6 +123,36 @@ earlier settings, and command-line options take precedence. All fields are optio
     limit = 20                     # max number of services shown (default: unlimited)
 .fi
 
+.SS "Machine checks"
+The \fB[limits]\fR section defines optional machine checks.
+Upstate reports failures without enforcing resource limits.
+
+.nf
+    [limits]
+    memory.avail.min = "1.5G"
+    loadavg.5m.max = 6
+
+    [[limits.storage]]
+    mount = "/"
+    free.min = "10%"
+
+    [[limits.storage]]
+    mount = "/backup"
+.fi
+.PP
+Specify a single minimum as a binary size (K, M, G or T) or a percentage
+of total memory or volume capacity. Load maxima are raw averages over
+1m, 5m or 15m. Equality passes. Later files replace earlier settings
+for the same metric or mount.
+.PP
+Each mount must match a disk inventory entry exactly. Omit
+\fBfree.min\fR to check only for its presence. Filesystems excluded
+from the inventory, including NFS and tmpfs on Linux, fail this check.
+.PP
+Failures appear at the end of the text report or in the JSON
+\fBviolations\fR array. Missing mounts and unavailable measurements
+count as failures. \fB--no-summary\fR skips machine checks.
+.SS "Services"
 Each service can specify a \fBname\fR, \fBpidfile\fR, \fBcommand\fR, or
 \fBservice\fR selector, as well as \fBrequired\fR and \fBmultiple\fR options:
 
@@ -185,6 +216,9 @@ match multiple processes.
 A pid file specified as \fB-\fR matches on the command if present, or a normalized
 name match otherwise. The same fallback is used if the PID file is
 missing or does not identify a running process.
+.SH "EXIT STATUS"
+Each failed machine check and each missing required service adds one
+to the exit status, up to 255. A successful report returns zero.
 .SH "FILES"
 .sp
 .B /etc/upstate.toml

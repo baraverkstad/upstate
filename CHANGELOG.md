@@ -12,6 +12,8 @@ _Lists all notable user-visible changes to this project._
 - Added Docker and Podman container name lookup for unconfigured services
 - Added cgroup memory usage and limits to JSON output for limited services
 - Added service-name matching to configuration
+- Added optional machine checks for available memory, load averages, mounted
+  volumes and free space
 - Changed name-only checks to exact match of process or service name
 - Changed machine memory from `free`, `rss`, `cache` to `avail`, `used`
 - Changed `--json` output to minified format for .jsonl compatibility

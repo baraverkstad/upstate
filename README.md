@@ -27,7 +27,7 @@ the existence of a number of configured processes. A short output example:
       --json        Print the report in JSON output format.
 
     Returns:
-      Non-zero if one or more required services weren't found.
+      Non-zero if a required service is missing or a machine check fails.
 
     Files:
       etc/upstate.toml
@@ -124,8 +124,9 @@ configuration file or directory.
 
 ### Configuration Format
 
-The TOML configuration files support a `[global]` section for default settings
-and a `[[services]]` array of tables for service definitions.
+The TOML configuration files support a `[global]` section for default settings,
+a `[limits]` section for machine checks and a `[[services]]` array of tables for
+service definitions.
 
 The `[global]` section configures default behavior. Later files override earlier
 settings, and command-line options take precedence. All fields are optional:
@@ -138,6 +139,44 @@ display_services = "all"       # show services: none, required, or all (default:
 sort = "cpu"                   # sort services by: cpu, rss, or uptime (default: none)
 limit = 20                     # max number of services shown (default: unlimited)
 ```
+
+#### Machine checks
+
+Use `[limits]` to check the machine against your own thresholds. All checks are
+optional. Upstate reports failures without enforcing resource limits.
+
+```toml
+[limits]
+memory.avail.min = "1.5G"
+loadavg.5m.max = 6
+
+[[limits.storage]]
+mount = "/"
+free.min = "10%"
+
+[[limits.storage]]
+mount = "/backup"
+```
+
+Memory and free space accept a single binary size (`K`, `M`, `G` or `T`) or a
+percentage of total memory or volume capacity. For example, `"1.5G"` means 1.5
+GiB. Load maxima are raw averages over `1m`, `5m` or `15m`. Equality passes.
+Later files replace earlier thresholds for the same metric or mount.
+
+Each storage check requires an exact mount point. Omit `free.min` to check only
+that the mount appears in the disk inventory. Upstate cannot verify filesystems
+excluded by the disk collector, including NFS and tmpfs on Linux.
+
+Failed checks appear at the end of the text report. JSON includes a `violations`
+array only on failure. Each entry identifies the metric and, for storage, the
+mount. It gives the actual value and minimum or maximum in the same unit, or an
+error if the measurement or mount is unavailable.
+
+Each failed machine check and each missing required service adds one to the exit
+status, up to 255. `--no-summary` skips machine checks. Service display options
+have no effect on them.
+
+#### Services
 
 Each service can specify a `name`, `pidfile`, `command`, or `service` selector,
 as well as `required` and `multiple` options:

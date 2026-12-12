@@ -1,0 +1,10 @@
+[limits]
+memory.avail.min = "999999T"
+loadavg.1m.max = 1000000000
+
+[[limits.storage]]
+mount = "/nonexistent"
+
+[[services]]
+name = "limits-missing"
+command = '^upstate-harness-no-such-process-limits$'

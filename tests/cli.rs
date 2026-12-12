@@ -110,6 +110,42 @@ fn absent_optional_services_do_not_fail() {
 }
 
 #[test]
+fn limits_failures_are_reported_and_count_with_missing_services() {
+    let output = run("limits.toml", &["--json", "--limited", "--limit=0"]);
+    let report = json_output(&output, 3);
+    assert_eq!(report["services"], json!([]));
+    let failures = report["violations"].as_array().unwrap();
+    assert_eq!(failures.len(), 2);
+    assert_eq!(failures[0]["metric"], "memory.avail");
+    assert_eq!(failures[0]["actual"], report["memory"]["avail"]);
+    assert_eq!(failures[0]["unit"], "bytes");
+    assert_eq!(failures[1]["mount"], "/nonexistent");
+    assert!(failures[1]["error"].is_string());
+
+    let output = run("limits.toml", &["--json", "--no-services"]);
+    assert!(json_output(&output, 2).get("services").is_none());
+
+    let output = run("limits.toml", &["--json", "--limited", "--no-summary"]);
+    assert!(json_output(&output, 1).get("violations").is_none());
+}
+
+#[test]
+fn text_output_shows_a_failure_block_for_machine_limits() {
+    let output = run("limits.toml", &["--no-services"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("memory.avail"), "{text}");
+    assert!(text.contains("/nonexistent"), "{text}");
+}
+
+#[test]
+fn successful_json_omits_the_optional_violations_array() {
+    let output = run("empty.toml", &["--json", "--no-services"]);
+    assert!(json_output(&output, 0).get("violations").is_none());
+}
+
+#[test]
 fn last_service_display_flag_wins() {
     let output = run("missing.toml", &["--json", "--no-summary", "--no-services", "--limited"]);
     assert_eq!(json_output(&output, 2)["services"].as_array().unwrap().len(), 2);
