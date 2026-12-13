@@ -15,7 +15,7 @@ LABEL = @label() { \
 define PKGBUILD
 	$(LABEL) Packaging $(strip $2) '($(strip $3))'
 	cp target/$(strip $1)/release/upstate bin/upstate
-	zip -rq9 upstate-$(strip $2).zip README.md LICENSE install.sh bin/ etc/ man/ --exclude bin/upstate.sh
+	zip -rq9 upstate-$(strip $2).zip README.md LICENSE install.sh bin/upstate etc/ man/
 	rm bin/upstate
 endef
 

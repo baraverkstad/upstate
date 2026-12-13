@@ -1,2 +1,5 @@
-target
-upstate-*.zip
+**
+!Cargo.toml
+!Cargo.lock
+!src/
+!cross-build/config.toml
