@@ -14,6 +14,7 @@ _CLI for system metrics and service checks, with text and JSON output._
 make                         # list available make targets
 make build test              # build for MacOS testing
 orb make clean build test    # build for OrbStack testing on Linux
+make build-watch             # watch CI for HEAD (gh, GNU timeout, 10 min)
 ```
 
 ## Design Notes

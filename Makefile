@@ -77,6 +77,9 @@ build-docker-release:
 		--tag ghcr.io/baraverkstad/upstate:$(VERSION) \
 		--push
 
+build-watch:
+	@timeout 10m bin/build-watch
+
 # Run code test suite
 test:
 	$(LABEL) Running code test suite

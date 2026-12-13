@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+commit=$(git rev-parse HEAD)
+echo "Waiting for build.yml on $commit..."
+while true; do
+    run=$(gh run list --workflow build.yml --commit "$commit" \
+        --limit 1 --json databaseId --jq '.[].databaseId')
+    if [ -n "$run" ]; then
+        exec gh run watch "$run" --compact --interval 30 --exit-status
+    fi
+    sleep 5
+done
