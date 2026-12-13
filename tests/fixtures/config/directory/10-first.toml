@@ -1,0 +1,9 @@
+[global]
+format = 'json'
+display_summary = 'none'
+display_services = 'required'
+limit = 0
+
+[[services]]
+name = 'directory-first'
+command = '^upstate-harness-directory-no-such-process-1$'

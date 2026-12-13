@@ -1,0 +1,8 @@
+[global]
+format = "json"
+display_summary = "none"
+display_services = "none"
+
+[[services]]
+name = "global-missing"
+command = "^upstate-harness-no-such-global-process$"

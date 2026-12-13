@@ -1,0 +1,6 @@
+[global]
+limit = 2
+
+[[services]]
+name = 'directory-second'
+command = '^upstate-harness-directory-no-such-process-2$'

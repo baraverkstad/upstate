@@ -18,7 +18,10 @@ fn run(config: &str, args: &[&str]) -> Output {
 fn json_output(output: &Output, code: i32) -> Value {
     assert_eq!(output.status.code(), Some(code), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
-    let mut value: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|err| panic!("{err}: {output:?}"));
+    let stdout = std::str::from_utf8(&output.stdout).unwrap();
+    assert_eq!(stdout.lines().count(), 1, "{output:?}");
+    assert!(stdout.ends_with('\n'), "{output:?}");
+    let mut value: Value = serde_json::from_str(stdout).unwrap_or_else(|err| panic!("{err}: {output:?}"));
     let collected = value
         .as_object_mut()
         .unwrap()
@@ -42,13 +45,25 @@ fn help_and_version_exit_successfully_without_a_report() {
 }
 
 #[test]
+fn configuration_directory_merges_in_lexical_order() {
+    let report = json_output(&run("directory", &[]), 2);
+    let services = report["services"].as_array().unwrap();
+    assert_eq!(
+        services.iter().map(|s| &s["name"]).collect::<Vec<_>>(),
+        ["directory-first", "directory-second"]
+    );
+}
+
+#[test]
 fn invalid_config_reports_the_file_without_usage_but_version_still_works() {
-    let output = run("invalid.toml", &[]);
-    assert_eq!(output.status.code(), Some(1));
-    let message = String::from_utf8_lossy(&output.stderr);
-    assert!(output.stdout.is_empty());
-    assert!(message.contains("ERROR:") && message.contains("invalid.toml"));
-    assert!(!message.contains("Syntax: upstate"));
+    for (config, file) in [("invalid.toml", "invalid.toml"), ("invalid-directory", "20-invalid.toml")] {
+        let output = run(config, &[]);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(message.contains("ERROR:") && message.contains(file), "{message}");
+        assert!(!message.contains("Syntax: upstate"));
+    }
 
     let output = run("invalid.toml", &["--version"]);
     assert!(output.status.success());
@@ -172,6 +187,15 @@ fn overlapping_rss_checks_are_independent_of_display_limits() {
 
     let output = run("self-limits.toml", &["--json", "--no-summary", "--no-services"]);
     assert_eq!(json_output(&output, 0), json!({}));
+}
+
+#[test]
+fn global_defaults_apply_and_cli_flags_take_precedence() {
+    let output = run("global.toml", &[]);
+    assert_eq!(json_output(&output, 0), json!({}));
+
+    let output = run("global.toml", &["--limited"]);
+    assert_eq!(json_output(&output, 1)["services"][0]["name"], "global-missing");
 }
 
 #[test]
