@@ -67,8 +67,12 @@ impl Service {
             return false;
         }
         self.service.as_ref().is_some_and(|name| {
+            let insensitive = name.strip_prefix("(?i)");
+            let name = insensitive.unwrap_or(name);
             let name = name.strip_prefix('^').or_else(|| name.strip_prefix(r"\A")).unwrap_or(name);
-            name.starts_with(&format!("{runtime}/"))
+            name.split_once('/').is_some_and(|(prefix, _)| {
+                prefix == runtime || (insensitive.is_some() && prefix.eq_ignore_ascii_case(runtime))
+            })
         })
     }
 
@@ -98,10 +102,10 @@ impl Service {
         let mut matches = if let Some(cmd) = &self.command {
             procs.services_by_cmd(cmd)
         } else if let Some(pattern) = &self.service {
-            let re = regex::Regex::new(&format!(r"\A(?:{pattern})\z"));
+            let re = service_regex(pattern);
             names
                 .iter()
-                .filter(|(_, name)| re.as_ref().is_ok_and(|r| r.is_match(name)))
+                .filter(|(_, name)| *name == pattern || re.as_ref().is_some_and(|r| r.is_match(name)))
                 .map(|(pid, _)| *pid)
                 .collect()
         } else if let Some(name) = &self.name {
@@ -141,6 +145,15 @@ impl Service {
             })
             .collect()
     }
+}
+
+fn service_regex(pattern: &str) -> Option<regex::Regex> {
+    if !pattern.contains(regex_syntax::is_meta_character) {
+        return None;
+    }
+    // Parse before wrapping so an unmatched parenthesis cannot escape the anchors.
+    let ast = regex_syntax::ast::parse::Parser::new().parse(pattern).ok()?;
+    regex::Regex::new(&format!(r"\A(?:{ast})\z")).ok()
 }
 
 fn match_name(name: &str) -> &str {
@@ -298,10 +311,6 @@ fn parse_toml(path: &Path) -> Result<ConfigFragment, Error> {
         if service.name.is_none() && service.pidfile.is_none() && service.command.is_none() && service.service.is_none()
         {
             return Err(invalid("service needs a name, pidfile, command, or service selector"));
-        }
-        if let Some(pattern) = &service.service {
-            regex::Regex::new(&format!(r"\A(?:{pattern})\z"))
-                .map_err(|e| invalid(&format!("invalid service regex: {e}")))?;
         }
     }
     Ok(config)
@@ -600,7 +609,7 @@ mod tests {
     }
 
     #[test]
-    fn service_regex_is_whole_identity_and_name_is_exact() {
+    fn service_selector_is_exact_or_full_regex_and_case_sensitive() {
         let processes = process_fixture();
         let names = [(2, "docker/postfix-a".to_string()), (4, "docker/postfix-b".to_string())]
             .into_iter()
@@ -611,12 +620,27 @@ mod tests {
             matches.iter().map(|m| (&*m.0, m.1)).collect::<Vec<_>>(),
             vec![("docker/postfix-a", 2), ("docker/postfix-b", 4)]
         );
-        let partial: Service = toml::from_str("service = 'postfix'").unwrap();
-        assert_eq!(partial.matches(&processes, &names, &HashSet::new())[0].1, 0);
+        for pattern in ["postfix", "docker/postfix", "DOCKER/postfix-.*", "docker/)|(?:b"] {
+            let rule: Service = toml::from_str(&format!("service = '{pattern}'")).unwrap();
+            assert_eq!(rule.matches(&processes, &names, &HashSet::new())[0].1, 0, "{pattern}");
+        }
         let exact: Service = toml::from_str("name = 'docker/postfix-a'").unwrap();
         assert_eq!(exact.matches(&processes, &names, &HashSet::new())[0].1, 2);
         let literal: Service = toml::from_str("name = 'docker/postfix-.*'").unwrap();
         assert_eq!(literal.matches(&processes, &names, &HashSet::new())[0].1, 0);
+    }
+
+    #[test]
+    fn service_matches_literal_and_regex_candidates_independently() {
+        let names = [(2, "worker[1]".into()), (4, "worker1".into()), (5, "task[".into())]
+            .into_iter()
+            .collect();
+        for (pattern, expected) in [("worker[1]", vec![2, 4]), ("(?i)WORKER[1]", vec![4]), ("task[", vec![5])] {
+            let file = TempFile::new(&format!("[[services]]\nservice = '{pattern}'"));
+            let rule = &parse_toml(file.path()).unwrap().services[0];
+            let matches = rule.matches(&process_fixture(), &names, &HashSet::new());
+            assert_eq!(matches.iter().map(|m| m.1).collect::<Vec<_>>(), expected, "{pattern}");
+        }
     }
 
     #[test]
@@ -688,7 +712,6 @@ mod tests {
     fn rejects_invalid_toml_configuration_with_file_path() {
         for contents in [
             "[[services]]",
-            "[[services]]\nservice = '['",
             "[limts]",
             "[global]\nlimt = 5",
             "[[services]]\nname = 'worker'\nlimts.rss.max = '1G'",
@@ -703,7 +726,7 @@ mod tests {
     #[test]
     fn required_named_runtime_lookup_failure_is_distinct_from_absence() {
         let processes = process_fixture();
-        let service: Service = toml::from_str("service = '^docker/postfix-.*'").unwrap();
+        let service: Service = toml::from_str("service = '(?i)^DOCKER/postfix-.*'").unwrap();
         let unavailable = ["docker"].into_iter().collect();
         assert!(service.selects_runtime("docker", &processes));
         let matches = service.matches(&processes, &HashMap::new(), &unavailable);

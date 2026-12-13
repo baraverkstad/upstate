@@ -15,6 +15,8 @@ _Lists all notable user-visible changes to this project._
 - Added optional machine checks for available memory, load averages, mounted
   volumes and free space
 - Added optional RSS limits for configured services
+- Changed command matching to be case-sensitive by default in TOML and legacy
+  configurations (prefix a regex with `(?i)` to ignore case)
 - Changed name-only checks to exact match of process or service name
 - Changed machine memory from `free`, `rss`, `cache` to `avail`, `used`
 - Changed `--json` output to minified format for .jsonl compatibility

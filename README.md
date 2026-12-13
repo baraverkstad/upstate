@@ -156,7 +156,7 @@ the optional `name` field to set a custom display name.
 ```toml
 [[services]]
 name = "sys/cron"              # display name
-service = "systemd/cron"       # match full service name by regex
+service = "systemd/cron"       # match the full service name
 
 [[services]]
 service = "docker/postfix-.*"  # match multiple Docker containers
@@ -165,15 +165,15 @@ multiple = true                # allow multiple matches (default: false)
 [[services]]
 name = "my-service"
 pidfile = "/var/run/my-service.pid"
-command = "my-daemon --flag"   # fallback command regex
+command = "my-daemon --flag"   # fallback command match
 required = false               # optional service (default: true)
 ```
 
 Selectors are listed in order of precedence.
 
 1. `pidfile` matches the running process identified by the PID file.
-2. `command` matches a case-insensitive regex anywhere in the command line.
-3. `service` matches a case-sensitive regex against the full service name.
+2. `command` matches anywhere in the command line.
+3. `service` matches the entire service name.
 4. `name` matches the exact name without paths, prefixes or arguments.
 
 Only the first configured selector applies, except for `pidfile` that falls back
@@ -183,10 +183,13 @@ As a selector, `name` is case-sensitive and ignores prefixes on both sides. For
 example, `name = "cron"` matches both `systemd/cron` and `docker/cron`. Use
 `service = "systemd/cron"` to match the full name, including the prefix.
 
-Both `command` and `service` use Rust [regex] syntax. Unicode classes such as
-`\w`, `\d` and `\s` are supported, but some properties such as `\p{Greek}` are
-unavailable. A command line also matches if it contains the exact text of
-`command`, including case and punctuation.
+Both `command` and `service` match literal text or a Rust [regex]. For example,
+`worker[1]` matches both `worker[1]` and `worker1`. Invalid expressions match
+only as literal text. Matching is case-sensitive by default. Prefix a regex with
+`(?i)` to ignore case.
+
+Unicode classes such as `\w`, `\d` and `\s` are supported, but some properties
+such as `\p{Greek}` are unavailable.
 
 On Linux, service name prefixes come from cgroup (v2) metadata.
 
@@ -266,7 +269,8 @@ exit status, up to 255.
 
 The legacy configuration files should contain one line per process. Comment or
 blank lines are ignored. Each line contains the process or service name, pid
-file and an optional command-line argument to match:
+file and an optional command pattern. The same matching rules apply as for
+`command` in TOML.
 
 ```
     cron            /var/run/crond.pid

@@ -1,4 +1,4 @@
-use regex::RegexBuilder;
+use regex::Regex;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io::Read;
@@ -172,8 +172,11 @@ impl ProcessMap {
     }
 
     pub fn services_by_cmd(&self, cmd: &str) -> Vec<u32> {
-        let re = RegexBuilder::new(cmd).case_insensitive(true).build();
-        let is_match = |s: &String| s.contains(cmd) || re.as_ref().is_ok_and(|r| r.is_match(s));
+        let re = cmd
+            .contains(regex_syntax::is_meta_character)
+            .then(|| Regex::new(cmd).ok())
+            .flatten();
+        let is_match = |s: &str| s.contains(cmd) || re.as_ref().is_some_and(|r| r.is_match(s));
         self.info
             .iter()
             .filter(|(_, v)| is_match(&v.cmd))
@@ -411,28 +414,24 @@ mod tests {
     }
 
     #[test]
-    fn command_matching_supports_case_insensitive_regex_and_literal_fallback() {
-        let processes = processes();
-        let mut regex_matches = processes.services_by_cmd("APISERVER.*8000");
-        regex_matches.sort();
-        assert_eq!(regex_matches, vec![2]);
-
-        // An invalid regex falls back to a case-sensitive literal substring.
-        let mut literal_matches = processes.services_by_cmd("[Server");
-        literal_matches.sort();
-        assert!(literal_matches.is_empty());
-        literal_matches = processes.services_by_cmd("[");
-        literal_matches.sort();
-        assert_eq!(literal_matches, vec![2]);
-        literal_matches = processes.services_by_cmd("ApiServer");
-        literal_matches.sort();
-        assert_eq!(literal_matches, vec![2]);
+    fn command_matches_literal_substrings_and_regexes_independently() {
+        let processes = ProcessMap::from_test_records(&[
+            (1, None, "init", 0, 0),
+            (2, Some(1), "/bin/worker[1] --debug", 0, 0),
+            (3, Some(1), "/bin/worker1 --debug", 0, 0),
+        ]);
+        let mut matches = processes.services_by_cmd("worker[1]");
+        matches.sort_unstable();
+        assert_eq!(matches, vec![2, 3]);
+        assert_eq!(processes.services_by_cmd("worker["), vec![2]);
+        assert!(processes.services_by_cmd("WORKER").is_empty());
+        assert!(processes.services_by_cmd("WORKER[1]").is_empty());
     }
 
     #[test]
     fn command_matching_supports_unicode_case_and_character_classes() {
         let processes = ProcessMap::from_test_records(&[(1, None, "init", 0, 0), (2, Some(1), "CAFÉ １２", 0, 0)]);
-        assert_eq!(processes.services_by_cmd(r"café\s+\d+"), vec![2]);
+        assert_eq!(processes.services_by_cmd(r"(?i)café\s+\d+"), vec![2]);
     }
 
     #[test]

@@ -361,6 +361,7 @@ dependencies = [
  "humansize",
  "indoc",
  "regex",
+ "regex-syntax",
  "serde",
  "serde_json",
  "sysinfo",

@@ -149,7 +149,7 @@ Use the optional \fBname\fR field to set a custom display name.
 .nf
     [[services]]
     name = "sys/cron"              # display name
-    service = "systemd/cron"       # match full service name by regex
+    service = "systemd/cron"       # match the full service name
 
     [[services]]
     service = "docker/postfix-.*"  # match multiple Docker containers
@@ -158,7 +158,7 @@ Use the optional \fBname\fR field to set a custom display name.
     [[services]]
     name = "my-service"
     pidfile = "/var/run/my-service.pid"
-    command = "my-daemon --flag"   # fallback command regex
+    command = "my-daemon --flag"   # fallback command match
     required = false               # optional service (default: true)
 .fi
 .PP
@@ -168,9 +168,9 @@ Selectors are listed in order of precedence.
 .IP "1." 3
 \fBpidfile\fR matches the running process identified by the PID file.
 .IP "2." 3
-\fBcommand\fR matches a case-insensitive regex anywhere in the command line.
+\fBcommand\fR matches anywhere in the command line.
 .IP "3." 3
-\fBservice\fR matches a case-sensitive regex against the full service name.
+\fBservice\fR matches the entire service name.
 .IP "4." 3
 \fBname\fR matches the exact name without paths, prefixes or arguments.
 .PD
@@ -183,10 +183,13 @@ sides. For example, \fBname = "cron"\fR matches both \fBsystemd/cron\fR and
 \fBdocker/cron\fR. Use \fBservice = "systemd/cron"\fR to match the full name,
 including the prefix.
 .PP
-Both \fBcommand\fR and \fBservice\fR use Rust regex syntax. Unicode classes
-such as \fB\\w\fR, \fB\\d\fR and \fB\\s\fR are supported, but some properties
-such as \fB\\p{Greek}\fR are unavailable. A command line also matches if it
-contains the exact text of \fBcommand\fR, including case and punctuation.
+Both \fBcommand\fR and \fBservice\fR match literal text or a Rust regex.
+For example, \fBworker[1]\fR matches both \fBworker[1]\fR and \fBworker1\fR.
+Invalid expressions match only as literal text. Matching is case-sensitive
+by default. Prefix a regex with \fB(?i)\fR to ignore case.
+.PP
+Unicode classes such as \fB\\w\fR, \fB\\d\fR and \fB\\s\fR are supported,
+but some properties such as \fB\\p{Greek}\fR are unavailable.
 .PP
 On Linux, service name prefixes come from cgroup (v2) metadata.
 .sp
@@ -282,7 +285,8 @@ is unavailable.
 .SS "Legacy Format"
 The legacy configuration files should contain one line per process. Comment or
 blank lines are ignored. Each line contains the process or service name, pid
-file and an optional command-line argument to match:
+file and an optional command pattern. The same matching rules apply as for
+\fBcommand\fR in TOML.
 
 .nf
     cron            /var/run/crond.pid
