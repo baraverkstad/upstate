@@ -54,12 +54,10 @@ build-cross:
 		--build-arg VERSION=$(VERSION) \
 		-t upstate-cross-build .
 	$(DOCKER) run --rm -v $(PWD):/workspace upstate-cross-build
-	$(call PKGBUILD, arm-unknown-linux-gnueabihf,   linux-armv6-gnu,  Raspberry Pi 0/1)
-	$(call PKGBUILD, armv7-unknown-linux-gnueabihf, linux-armv7-gnu,  Raspberry Pi 2/3)
-	$(call PKGBUILD, aarch64-unknown-linux-gnu,     linux-arm64-gnu,  ARMv8/GNU libc)
-	$(call PKGBUILD, aarch64-unknown-linux-musl,    linux-arm64-musl, ARMv8/musl)
-	$(call PKGBUILD, x86_64-unknown-linux-gnu,      linux-amd64-gnu,  x86-64/GNU libc)
-	$(call PKGBUILD, x86_64-unknown-linux-musl,     linux-amd64-musl, x86-64/musl)
+	$(call PKGBUILD, arm-unknown-linux-musleabihf,   linux-armv6, Raspberry Pi 0/1)
+	$(call PKGBUILD, armv7-unknown-linux-musleabihf, linux-armv7, Raspberry Pi 2/3)
+	$(call PKGBUILD, aarch64-unknown-linux-musl,     linux-arm64, ARMv8/musl)
+	$(call PKGBUILD, x86_64-unknown-linux-musl,      linux-amd64, x86-64/musl)
 
 # Build Docker image
 build-docker:

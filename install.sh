@@ -62,23 +62,27 @@ download_files() {
     if [[ $(basename "${PROGRAM}") == 'install.sh' ]] ; then
         cd "$(dirname "${PROGRAM}")"
     else
-        local DIR URL OS ARCH LIBC BASE="https://github.com/baraverkstad/upstate"
+        local DIR URL OS ARCH LIBC PACKAGE BASE="https://github.com/baraverkstad/upstate"
         OS=$(print_os)
         ARCH=$(print_arch)
-        LIBC=$(print_libc)
         [[ -n "${OS}" ]] || die "unsupported operating system: $(uname -s)"
         [[ -n "${ARCH}" ]] || die "unsupported architecture: $(uname -m)"
         DIR=$(mktemp --tmpdir --directory upstate-install-XXXXXXXX)
         trap "rm -rf ${DIR}" EXIT
         cd "${DIR}"
         if [[ -z "${VERSION:-}" ]] ; then
-            URL="${BASE}/releases/latest/download/upstate-${OS}-${ARCH}-${LIBC}.zip"
+            URL="${BASE}/releases/latest/download"
         else
-            URL="${BASE}/releases/download/${VERSION}/upstate-${OS}-${ARCH}-${LIBC}.zip"
+            URL="${BASE}/releases/download/${VERSION}"
         fi
-        download_url upstate.zip "${URL}" || die "failed to download package for ${OS}-${ARCH}-${LIBC} from ${URL}"
+        PACKAGE=upstate.zip
+        if ! download_url "${PACKAGE}" "${URL}/upstate-${OS}-${ARCH}.zip" ; then
+            LIBC=$(print_libc)
+            PACKAGE=upstate-legacy.zip
+            download_url "${PACKAGE}" "${URL}/upstate-${OS}-${ARCH}-${LIBC}.zip" || die "failed to download package from ${URL}/upstate-${OS}-${ARCH}-${LIBC}.zip"
+        fi
         command -v unzip > /dev/null || die "couldn't locate unzip command"
-        unzip -q -u -o upstate.zip
+        unzip -q -u -o "${PACKAGE}"
         if [[ -d "upstate" || -d "upstate-main" || -d "upstate-${VERSION:-latest}" ]] ; then
             cd upstate*
         fi

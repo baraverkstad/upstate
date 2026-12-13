@@ -79,6 +79,7 @@ excluded.
 
 ## Installation
 
+Upstate is available as a static Linux binary for amd64, arm64, armv6 and armv7.
 The easiest installation is to use the installer script, which requires root
 privileges:
 

@@ -21,6 +21,8 @@ _Lists all notable user-visible changes to this project._
 - Changed machine memory from `free`, `rss`, `cache` to `avail`, `used`
 - Changed `--json` output to minified format for .jsonl compatibility
 - Changed default config for `dbus-daemon` to match real-world systems
+- Changed Linux downloads to one static binary per architecture and dropped the
+  `-gnu` and `-musl` suffixes from ZIP filenames
 - Removed Unicode regex property support to reduce binary size
 - Fixed JSON string escaping
 
