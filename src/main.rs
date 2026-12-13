@@ -70,7 +70,6 @@ fn main() -> Result<(), sysinfo::Error> {
     }
     let config = conf::Config::new().unwrap_or_else(|err| {
         if err.kind() == std::io::ErrorKind::InvalidData {
-            usage();
             error(err);
             process::exit(1);
         }

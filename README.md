@@ -129,7 +129,7 @@ configuration file or directory.
 ### TOML Format
 
 TOML configuration files can contain global settings, service definitions and
-resource limits.
+resource limits. Upstate validates each file before generating a report.
 
 The `[global]` section configures default behavior. Later files override earlier
 settings, and command-line options take precedence. All fields are optional:

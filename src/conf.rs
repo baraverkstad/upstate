@@ -35,6 +35,7 @@ pub enum ServiceDisplay {
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Service {
     name: Option<String>,
     #[serde(default = "default_true")]
@@ -154,6 +155,7 @@ pub enum OutputFormat {
 }
 
 #[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct GlobalSettings {
     format: Option<OutputFormat>,
     display_summary: Option<SummaryDisplay>,
@@ -163,6 +165,7 @@ struct GlobalSettings {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ConfigFragment {
     #[serde(default)]
     global: GlobalSettings,
@@ -288,19 +291,17 @@ fn parse_legacy(path: &Path) -> Result<Vec<Service>, Error> {
 }
 
 fn parse_toml(path: &Path) -> Result<ConfigFragment, Error> {
+    let invalid = |message: &str| Error::new(ErrorKind::InvalidData, format!("{}: {message}", path.display()));
     let data = read_to_string(path)?;
-    let config: ConfigFragment = toml::from_str(&data).map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
+    let config: ConfigFragment = toml::from_str(&data).map_err(|e| invalid(&e.to_string()))?;
     for service in &config.services {
         if service.name.is_none() && service.pidfile.is_none() && service.command.is_none() && service.service.is_none()
         {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                "service needs a name, pidfile, command, or service selector",
-            ));
+            return Err(invalid("service needs a name, pidfile, command, or service selector"));
         }
         if let Some(pattern) = &service.service {
             regex::Regex::new(&format!(r"\A(?:{pattern})\z"))
-                .map_err(|e| Error::new(ErrorKind::InvalidData, format!("invalid service regex: {e}")))?;
+                .map_err(|e| invalid(&format!("invalid service regex: {e}")))?;
         }
     }
     Ok(config)
@@ -684,10 +685,18 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_service_configuration() {
-        for contents in ["[[services]]\n", "[[services]]\nservice = '['\n"] {
+    fn rejects_invalid_toml_configuration_with_file_path() {
+        for contents in [
+            "[[services]]",
+            "[[services]]\nservice = '['",
+            "[limts]",
+            "[global]\nlimt = 5",
+            "[[services]]\nname = 'worker'\nlimts.rss.max = '1G'",
+        ] {
             let file = TempFile::new(contents);
-            assert_eq!(parse_toml(file.path()).unwrap_err().kind(), ErrorKind::InvalidData);
+            let error = parse_toml(file.path()).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidData, "{contents}");
+            assert!(error.to_string().contains(&file.path().display().to_string()), "{error}");
         }
     }
 

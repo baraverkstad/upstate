@@ -42,11 +42,13 @@ fn help_and_version_exit_successfully_without_a_report() {
 }
 
 #[test]
-fn invalid_config_prints_help_before_error_but_version_still_works() {
+fn invalid_config_reports_the_file_without_usage_but_version_still_works() {
     let output = run("invalid.toml", &[]);
     assert_eq!(output.status.code(), Some(1));
     let message = String::from_utf8_lossy(&output.stderr);
-    assert!(message.find("Syntax: upstate").unwrap() < message.find("ERROR:").unwrap());
+    assert!(output.stdout.is_empty());
+    assert!(message.contains("ERROR:") && message.contains("invalid.toml"));
+    assert!(!message.contains("Syntax: upstate"));
 
     let output = run("invalid.toml", &["--version"]);
     assert!(output.status.success());

@@ -121,7 +121,7 @@ The \fBUPSTATE_CONF\fR environment variable overrides the search with an
 explicit configuration file or directory.
 .SS "TOML Format"
 TOML configuration files can contain global settings, service definitions
-and resource limits.
+and resource limits. Upstate validates each file before generating a report.
 .sp
 The \fB[global]\fR section configures default behavior. Later files override
 earlier settings, and command-line options take precedence. All fields are
