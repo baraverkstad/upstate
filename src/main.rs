@@ -468,7 +468,11 @@ fn printitem(fmt: &mut fmt::Format, item: ProcItem) {
         if let Some(cgroup) = item.cgroup {
             fmt.json_open("cgroup", false, false);
             fmt.json_key_val("used", cgroup.used);
-            fmt.json_key_val("limit", cgroup.limit);
+            match cgroup.limit {
+                proc::CgroupLimit::Bytes(limit) => fmt.json_key_val("limit", limit),
+                proc::CgroupLimit::Unlimited => fmt.json_key_val("limit", "null"),
+                proc::CgroupLimit::Unknown => {}
+            }
             fmt.json_close(false);
         }
     }

@@ -10,7 +10,7 @@ _Lists all notable user-visible changes to this project._
   JSON output
 - Added Linux service, machine and container names from cgroups
 - Added Docker and Podman container name lookup for unconfigured services
-- Added cgroup memory usage and limits to JSON output for limited services
+- Added cgroup memory usage and hard limits to JSON output
 - Added service-name matching to configuration
 - Added optional machine checks for available memory, load averages, mounted
   volumes and free space

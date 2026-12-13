@@ -14,9 +14,16 @@ pub struct ProcessInfo {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CgroupLimit {
+    Bytes(u64),
+    Unlimited,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CgroupMemory {
     pub used: u64,
-    pub limit: u64,
+    pub limit: CgroupLimit,
 }
 
 pub struct ProcessMap {
@@ -237,16 +244,16 @@ fn cgroup_unit_path(path: &str) -> Option<PathBuf> {
 
 fn read_cgroup_memory(root: &Path, unit: &Path) -> Option<CgroupMemory> {
     let directory = root.join(unit.strip_prefix("/").ok()?);
-    let limit = std::fs::read_to_string(directory.join("memory.max"))
-        .ok()?
-        .trim()
-        .parse()
-        .ok()?;
     let used = std::fs::read_to_string(directory.join("memory.current"))
         .ok()?
         .trim()
         .parse()
         .ok()?;
+    let limit = match std::fs::read_to_string(directory.join("memory.max")) {
+        Ok(value) if value.trim() == "max" => CgroupLimit::Unlimited,
+        Ok(value) => value.trim().parse().map(CgroupLimit::Bytes).unwrap_or(CgroupLimit::Unknown),
+        Err(_) => CgroupLimit::Unknown,
+    };
     Some(CgroupMemory { used, limit })
 }
 
@@ -447,22 +454,29 @@ mod tests {
     }
 
     #[test]
-    fn memory_uses_selected_unit_and_only_finite_readable_values() {
+    fn memory_uses_selected_unit_and_preserves_usage_without_a_finite_limit() {
         let root = std::env::temp_dir().join(format!("upstate-cgroup-test-{}", std::process::id()));
         let unit = root.join("system.slice/worker.service");
         std::fs::create_dir_all(&unit).unwrap();
-        std::fs::write(unit.join("memory.max"), "10485760\n").unwrap();
-        std::fs::write(unit.join("memory.current"), "4096\n").unwrap();
         let path = super::cgroup_unit_path("/system.slice/worker.service/nested").unwrap();
+        let read = || super::read_cgroup_memory(&root, &path);
+        std::fs::write(unit.join("memory.current"), "4096\n").unwrap();
+        for (value, limit) in [
+            ("10485760\n", super::CgroupLimit::Bytes(10485760)),
+            ("max\n", super::CgroupLimit::Unlimited),
+            ("invalid\n", super::CgroupLimit::Unknown),
+        ] {
+            std::fs::write(unit.join("memory.max"), value).unwrap();
+            assert_eq!(read(), Some(super::CgroupMemory { used: 4096, limit }));
+        }
+        std::fs::remove_file(unit.join("memory.max")).unwrap();
         assert_eq!(
-            super::read_cgroup_memory(&root, &path),
-            Some(super::CgroupMemory { used: 4096, limit: 10485760 })
+            read(),
+            Some(super::CgroupMemory { used: 4096, limit: super::CgroupLimit::Unknown })
         );
-        std::fs::write(unit.join("memory.max"), "max\n").unwrap();
-        assert_eq!(super::read_cgroup_memory(&root, &path), None);
         std::fs::write(unit.join("memory.max"), "10\n").unwrap();
         std::fs::write(unit.join("memory.current"), "invalid\n").unwrap();
-        assert_eq!(super::read_cgroup_memory(&root, &path), None);
+        assert_eq!(read(), None);
         assert_eq!(super::cgroup_unit_path("/system.slice/../worker.service"), None);
         assert_eq!(super::cgroup_unit_path("/system.slice/worker.service/user.slice"), None);
         std::fs::remove_dir_all(root).unwrap();

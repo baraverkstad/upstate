@@ -93,11 +93,13 @@ once.
 \fBcgroup.used\fR \(em total memory charged to the cgroup, including file
 cache.
 .IP \(bu 2
-\fBcgroup.limit\fR \(em the cgroup's own hard memory limit.
+\fBcgroup.limit\fR \(em the cgroup's own hard memory limit, or \fBnull\fR if
+none is set.
 .PD
 .PP
-Both \fBcgroup.*\fR values are omitted if either is unavailable or the cgroup
-has no hard limit. Ancestor limits and shared headroom are excluded.
+If the limit is unavailable, only \fBcgroup.used\fR is reported. If usage is
+unavailable, \fBcgroup\fR is omitted. Ancestor limits and shared headroom are
+excluded.
 .SH "CONFIGURATION"
 Upstate searches for its configuration from the binary location and current
 working directory. Both searches continue up to the filesystem root.

@@ -71,10 +71,11 @@ for differently.
 
 - `rss` — summed process-tree RSS, which may count shared pages more than once.
 - `cgroup.used` — total memory charged to the cgroup, including file cache.
-- `cgroup.limit` — the cgroup's own hard memory limit.
+- `cgroup.limit` — the cgroup's own hard memory limit, or `null` if none is set.
 
-Both `cgroup.*` values are omitted if either is unavailable or the cgroup has no
-hard limit. Ancestor limits and shared headroom are excluded.
+If the limit is unavailable, only `cgroup.used` is reported. If usage is
+unavailable, `cgroup` is omitted. Ancestor limits and shared headroom are
+excluded.
 
 ## Installation
 

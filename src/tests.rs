@@ -120,14 +120,19 @@ fn text_report_has_no_json_delimiters() {
 
 #[test]
 fn cgroup_memory_is_only_in_json() {
+    for (limit, expected) in [
+        (proc::CgroupLimit::Bytes(8192), json!({"used": 4096, "limit": 8192})),
+        (proc::CgroupLimit::Unlimited, json!({"used": 4096, "limit": null})),
+        (proc::CgroupLimit::Unknown, json!({"used": 4096})),
+    ] {
+        let mut entries = items();
+        entries[0].cgroup = Some(proc::CgroupMemory { used: 4096, limit });
+        let value: Value = serde_json::from_str(&report(true, entries, None, None)).unwrap();
+        assert_eq!(value["services"][0]["cgroup"], expected);
+        assert!(value["services"][1].get("cgroup").is_none());
+    }
     let mut entries = items();
-    entries[0].cgroup = Some(proc::CgroupMemory { used: 4096, limit: 8192 });
-    let output = report(true, entries, None, None);
-    let value: Value = serde_json::from_str(&output).unwrap();
-    assert_eq!(value["services"][0]["cgroup"], json!({"used": 4096, "limit": 8192}));
-    assert!(value["services"][1].get("cgroup").is_none());
-    let mut entries = items();
-    entries[0].cgroup = Some(proc::CgroupMemory { used: 4096, limit: 8192 });
+    entries[0].cgroup = Some(proc::CgroupMemory { used: 4096, limit: proc::CgroupLimit::Unlimited });
     assert_eq!(report(false, entries, None, None), include_str!("../tests/fixtures/report.txt"));
 }
 
