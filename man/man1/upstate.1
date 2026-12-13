@@ -1,4 +1,4 @@
-.TH "upstate" "1"
+.TH "UPSTATE" "1" "December 13, 2026"
 .\" -----------------------------------------------------------------
 .\" * disable hyphenation
 .nh
@@ -8,12 +8,10 @@
 .SH "NAME"
 upstate -- Prints a machine and process status report
 .SH "SYNOPSIS"
-.sp
 .nf
 \fBupstate\fR [options]
 .fi
 .SH "DESCRIPTION"
-.sp
 Prints a report containing machine and process metrics. Also checks for the
 existence of a number of configured processes. A short output example:
 .sp
@@ -29,7 +27,6 @@ existence of a number of configured processes. A short output example:
 Information is read from the \fB/proc\fR filesystem or similar for other
 operating systems.
 .SH "OPTIONS"
-.sp
 \fB--no-summary\fR
 .RS 4
 Exclude machine status from output.
@@ -59,7 +56,6 @@ Limit the number of services shown.
 Prints the report in JSON output format.
 .RE
 .SH "OUTPUT"
-.sp
 On Linux, the complete report uses cgroup (v2) metadata to name unconfigured
 systemd services, machines and recognized containers. If identification fails,
 Upstate uses the process name:
@@ -77,15 +73,32 @@ corresponding CLI. If lookup fails, it uses a short ID:
     * docker/web [428]          cpu 00:00:01 * up 2 days * 12.0 MiB rss
     * docker/1b424a5235fc [512] cpu 00:00:01 * up 2 days * 12.0 MiB rss
 .fi
+.SS "JSON Output"
+All memory values in JSON are in bytes. Process and cgroup memory are
+accounted for differently.
+
+.nf
+    {
+      "name": "docker/web",
+      "rss": 12582912,
+      "cgroup": { "used": 16777216, "limit": 67108864 }
+    }
+.fi
 .sp
-In JSON output, a recognized systemd service or Docker/Podman container with a
-readable, finite cgroup memory hard limit includes \fBcgroup\fR with
-\fBused\fR and \fBlimit\fR values in bytes. Usage is cgroup-accounted memory,
-distinct from process RSS. The limit is the cgroup's own limit; ancestor limits
-and shared headroom are not reported. The field is omitted if the cgroup or its
-values cannot be determined, or its own limit is unlimited.
+.PD 0
+.IP \(bu 2
+\fBrss\fR \(em summed process-tree RSS, which may count shared pages more than
+once.
+.IP \(bu 2
+\fBcgroup.used\fR \(em total memory charged to the cgroup, including file
+cache.
+.IP \(bu 2
+\fBcgroup.limit\fR \(em the cgroup's own hard memory limit.
+.PD
+.PP
+Both \fBcgroup.*\fR values are omitted if either is unavailable or the cgroup
+has no hard limit. Ancestor limits and shared headroom are excluded.
 .SH "CONFIGURATION"
-.sp
 Upstate searches for its configuration from the binary location and current
 working directory. Both searches continue up to the filesystem root.
 
@@ -107,12 +120,12 @@ contains TOML files, legacy files are ignored.
 The \fBUPSTATE_CONF\fR environment variable overrides the search with an
 explicit configuration file or directory.
 .SS "TOML Format"
-The TOML configuration files support a \fB[global]\fR section for default
-settings, a \fB[limits]\fR section for machine checks and a
-\fB[[services]]\fR array of tables for service definitions.
+TOML configuration files can contain global settings, service definitions
+and resource limits.
 .sp
 The \fB[global]\fR section configures default behavior. Later files override
-earlier settings, and command-line options take precedence. All fields are optional:
+earlier settings, and command-line options take precedence. All fields are
+optional:
 
 .nf
     [global]
@@ -123,75 +136,147 @@ earlier settings, and command-line options take precedence. All fields are optio
     limit = 20                     # max number of services shown (default: unlimited)
 .fi
 
-.SS "Machine checks"
-The \fB[limits]\fR section defines optional machine checks.
-Upstate reports failures without enforcing resource limits.
-
-.nf
-    [limits]
-    memory.avail.min = "1.5G"
-    loadavg.5m.max = 6
-
-    [[limits.storage]]
-    mount = "/"
-    free.min = "10%"
-
-    [[limits.storage]]
-    mount = "/backup"
-.fi
-.PP
-Specify a single minimum as a binary size (K, M, G or T) or a percentage
-of total memory or volume capacity. Load maxima are raw averages over
-1m, 5m or 15m. Equality passes. Later files replace earlier settings
-for the same metric or mount.
-.PP
-Each mount must match a disk inventory entry exactly. Omit
-\fBfree.min\fR to check only for its presence. Filesystems excluded
-from the inventory, including NFS and tmpfs on Linux, fail this check.
-.PP
-Failures appear at the end of the text report or in the JSON
-\fBviolations\fR array. Missing mounts and unavailable measurements
-count as failures. \fB--no-summary\fR skips machine checks.
 .SS "Services"
-Each service can specify a \fBname\fR, \fBpidfile\fR, \fBcommand\fR, or
-\fBservice\fR selector, as well as \fBrequired\fR and \fBmultiple\fR options:
+Service configuration is optional. The complete report includes all detected
+services. Unconfigured services don't affect the exit status.
+.PP
+Add a \fB[[services]]\fR entry for each service you want to check. By default,
+a missing service triggers an error and multiple matches trigger a warning.
+Use the optional \fBname\fR field to set a custom display name.
 
 .nf
     [[services]]
     name = "sys/cron"              # display name
-    service = "systemd/cron"       # whole service identity, as a regex
+    service = "systemd/cron"       # match full service name by regex
 
     [[services]]
-    service = "docker/postfix-.*"  # match multiple container names
-    multiple = true                # suppress warning for multiple matches (default: false)
+    service = "docker/postfix-.*"  # match multiple Docker containers
+    multiple = true                # allow multiple matches (default: false)
 
     [[services]]
     name = "my-service"
     pidfile = "/var/run/my-service.pid"
-    command = "my-daemon --flag"   # match by command regex (optional)
-    required = false               # service is optional (default: true)
+    command = "my-daemon --flag"   # fallback command regex
+    required = false               # optional service (default: true)
 .fi
-
-Upstate uses the first configured matching field in this order:
-.TP
-\fBpidfile\fR
-Match a running process by PID. If this fails, try the next field.
-.TP
-\fBcommand\fR
-Match the process command line using a regular expression.
-.TP
-\fBservice\fR
-Match the full service name using a regular expression.
-.TP
-\fBname\fR
-Match exactly after removing paths, namespaces, and arguments.
 .PP
-Regex matching supports Unicode Perl character classes such as \fB\\w\fR,
-\fB\\d\fR, and \fB\\s\fR. Some Unicode property escapes, such as
-\fB\\p{Greek}\fR, are not supported. Command matching is case-insensitive and
-uses Unicode case folding; service matching is case-sensitive by default.
+Selectors are listed in order of precedence.
 .sp
-A configured \fBname\fR is also used as the display label.
+.PD 0
+.IP "1." 3
+\fBpidfile\fR matches the running process identified by the PID file.
+.IP "2." 3
+\fBcommand\fR matches a case-insensitive regex anywhere in the command line.
+.IP "3." 3
+\fBservice\fR matches a case-sensitive regex against the full service name.
+.IP "4." 3
+\fBname\fR matches the exact name without paths, prefixes or arguments.
+.PD
+.PP
+Only the first configured selector applies. If \fBpidfile\fR fails, the next
+configured selector applies instead.
+.PP
+As a selector, \fBname\fR is case-sensitive and ignores prefixes on both
+sides. For example, \fBname = "cron"\fR matches both \fBsystemd/cron\fR and
+\fBdocker/cron\fR. Use \fBservice = "systemd/cron"\fR to match the full name,
+including the prefix.
+.PP
+Both \fBcommand\fR and \fBservice\fR use Rust regex syntax. Unicode classes
+such as \fB\\w\fR, \fB\\d\fR and \fB\\s\fR are supported, but some properties
+such as \fB\\p{Greek}\fR are unavailable. A command line also matches if it
+contains the exact text of \fBcommand\fR, including case and punctuation.
+.PP
+On Linux, service name prefixes come from cgroup (v2) metadata.
+.sp
+.PD 0
+.IP \(bu 2
+\fBsystemd/\fR \(em systemd unit name without the \fB.service\fR suffix.
+.IP \(bu 2
+\fBmachine/\fR \(em machine name from a scope under \fBmachine.slice\fR.
+.IP \(bu 2
+\fBdocker/\fR \(em Docker container name or short ID.
+.IP \(bu 2
+\fBpodman/\fR \(em Podman container name or short ID.
+.IP \(bu 2
+\fBk8s/\fR \(em short container ID from a \fBcri-containerd-\fR or \fBcrio-\fR
+scope.
+.IP \(bu 2
+\fBctr/\fR \(em short container ID from a \fBnerdctl-\fR scope.
+.PD
+.PP
+Docker and Podman names come from the corresponding CLI. If lookup fails, the
+short ID (12 chars) takes the place of the name. Services that cannot be
+identified by cgroup use the process name without a prefix.
+.SS "Limits"
+Limits are optional and affect only the report and exit status. They do not
+restrict resource use.
+
+.nf
+    [limits]
+    memory.avail.min = "1.5G"      # minimum available memory in GiB
+    loadavg.5m.max = 6             # maximum five-minute load average
+
+    [[limits.storage]]
+    mount = "/"
+    free.min = "10%"               # minimum free space on /
+
+    [[limits.storage]]
+    mount = "/backup"              # check only that /backup is mounted
+
+    [[services]]
+    service = "systemd/nginx"
+    limits.rss.max = "512M"        # maximum RSS for the process tree
+.fi
+.PP
+Set each limit in the TOML section shown in parentheses.
+.sp
+.PD 0
+.IP \(bu 2
+\fBmemory.avail.min\fR \(em minimum available memory (\fB[limits]\fR).
+.IP \(bu 2
+\fBloadavg.1m.max\fR \(em maximum one-minute load average (\fB[limits]\fR).
+.IP \(bu 2
+\fBloadavg.5m.max\fR \(em maximum five-minute load average (\fB[limits]\fR).
+.IP \(bu 2
+\fBloadavg.15m.max\fR \(em maximum fifteen-minute load average
+(\fB[limits]\fR).
+.IP \(bu 2
+\fBmount\fR \(em required mount point (\fB[[limits.storage]]\fR).
+.IP \(bu 2
+\fBfree.min\fR \(em minimum free space on the volume
+(\fB[[limits.storage]]\fR).
+.IP \(bu 2
+\fBlimits.rss.max\fR \(em maximum process-tree RSS (\fB[[services]]\fR).
+.PD
+.PP
+Available memory and free space accept either a binary size or a percentage
+of total memory or volume capacity, respectively. RSS accepts only a binary
+size. Use \fBK\fR, \fBM\fR, \fBG\fR or \fBT\fR for binary sizes, e.g.
+\fB"1.5G"\fR for 1.5 GiB. Load averages are raw values. A value exactly at
+the limit passes.
+.PP
+Each mount point must match an entry in the disk inventory exactly. Omit
+\fBfree.min\fR to check only that the mount is present. Filesystems excluded
+from the inventory, including NFS and tmpfs on Linux, fail this check.
+.PP
+Resource checks apply only to mounts and services that are present. A missing
+mount or required service counts as one failure, regardless of its configured
+limits. Missing optional services are ignored.
+.PP
+Later files replace earlier machine limits for the same metric or mount.
+Service definitions from all files apply in order. If several definitions
+match the same PID, the report shows one row, but each RSS limit applies
+independently.
+.PP
+Use \fB--no-summary\fR to skip machine checks or \fB--no-services\fR to skip
+service checks. Sorting and \fB--limit\fR affect only the displayed rows. A
+service hidden by \fB--limit\fR can still trigger a violation.
+.PP
+Failures appear at the end of the text report. JSON includes a
+\fBviolations\fR array only on failure. Each entry identifies the metric and,
+where applicable, the mount or the service name and PID. It gives the actual
+value and threshold in the same unit, or an error if the measurement or mount
+is unavailable.
 .SS "Legacy Format"
 The legacy configuration files should contain one line per process. Comment or
 blank lines are ignored. Each line contains the process or service name, pid
@@ -213,14 +298,13 @@ processes (at least one).
 Processes with a leading \fB*\fR character in the name are optional, but may
 match multiple processes.
 
-A pid file specified as \fB-\fR matches on the command if present, or a normalized
-name match otherwise. The same fallback is used if the PID file is
+A PID file specified as \fB-\fR matches on the command if present, or a
+normalized name match otherwise. The same fallback is used if the PID file is
 missing or does not identify a running process.
 .SH "EXIT STATUS"
-Each failed machine check and each missing required service adds one
+Each failed resource check and each missing required service adds one
 to the exit status, up to 255. A successful report returns zero.
 .SH "FILES"
-.sp
 .B /etc/upstate.toml
 .RS 4
 Service configuration file in TOML format.
@@ -238,5 +322,6 @@ Directory containing TOML service configuration files (lexical order).
 Directory containing legacy service configuration files (lexical order).
 .RE
 .SH "SEE ALSO"
-.sp
 \fBdf\fR(1), \fBps\fR(1), \fBpgrep\fR(1), \fBpstree\fR(1), \fBproc\fR(5)
+.PP
+Rust regex syntax is documented at https://docs.rs/regex/latest/regex/#syntax

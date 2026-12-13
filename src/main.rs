@@ -52,7 +52,7 @@ fn usage() {
           --json        Print the report in JSON output format.
 
         Returns:
-          Non-zero if a required service is missing or a machine check fails.
+          Non-zero if a required service is missing or a resource check fails.
 
         Files:
           etc/upstate.toml
@@ -129,45 +129,43 @@ fn main() -> Result<(), sysinfo::Error> {
     let sys = System::new_with_specifics(refresh)?;
     let ret = write_report(&mut fmt, |fmt| {
         fmt.json_open("", false, true);
-        let mut load = None;
-        let mut disks = None;
-        if summary {
+        let mut violations = if summary {
             if fmt.is_json() {
                 machine_identity(fmt);
             }
-            load = match System::load_average() {
+            let load = match System::load_average() {
                 Ok(value) => Some(value),
                 Err(_) if config.limits.load.iter().any(Option::is_some) => None,
                 Err(err) => return Err(err),
             };
             cpusummary(&sys, fmt, load.as_ref())?;
             memsummary(&sys, fmt);
-            disks = match Disks::new_with_refreshed_list() {
+            let disks = match Disks::new_with_refreshed_list() {
                 Ok(value) => Some(value),
                 Err(_) if !config.limits.storage.is_empty() => None,
                 Err(err) => return Err(err),
             };
             storagesummary(fmt, disks.as_ref());
-        }
-        let mut ret = 0;
-        if services_mode != conf::ServiceDisplay::None {
-            let show_all = services_mode == conf::ServiceDisplay::All;
-            ret = procsummary(&sys, fmt, &config, show_all, sort, limit);
-        }
-        if fmt.is_json() {
-            fmt.json_key_str("collected", collected_timestamp());
-        }
-        if summary {
-            ret += limits::report(
-                fmt,
+            limits::evaluate(
                 &config.limits,
                 (sys.available_memory(), sys.total_memory()),
                 load,
                 disks.as_ref(),
-            );
+            )
+        } else {
+            Vec::new()
+        };
+        let mut missing = 0;
+        if services_mode != conf::ServiceDisplay::None {
+            let show_all = services_mode == conf::ServiceDisplay::All;
+            missing = procsummary(&sys, fmt, &config, show_all, sort, limit, &mut violations);
+        }
+        limits::report(fmt, &violations);
+        if fmt.is_json() {
+            fmt.json_key_str("collected", collected_timestamp());
         }
         fmt.json_close(false);
-        Ok::<_, sysinfo::Error>(ret.min(255) as i32)
+        Ok::<_, sysinfo::Error>((missing + violations.len()).min(255) as i32)
     })?;
     process::exit(ret);
 }
@@ -320,6 +318,7 @@ fn procsummary(
     all: bool,
     sort: Option<SortBy>,
     limit: Option<usize>,
+    violations: &mut Vec<limits::Violation>,
 ) -> usize {
     let now = time::SystemTime::now();
     let epoch = now.duration_since(time::UNIX_EPOCH).unwrap_or_default().as_secs();
@@ -350,16 +349,16 @@ fn procsummary(
     for name in names.values_mut() {
         *name = proc::resolve_service_name(name, &name_replacements);
     }
-    let mut found = vec![];
+    let mut rss_by_pid = collections::HashMap::new();
     let mut items = vec![];
     let mut errors = 0;
 
     // Configured services
-    for (title, pid, err) in conf.service_matches(&procs, &names, &unavailable_runtimes) {
+    for (title, pid, err, rss_max) in conf.service_matches(&procs, &names, &unavailable_runtimes) {
         if pid == 0 {
             items.push(ProcItem {
                 pid: 0,
-                name: title.to_string(),
+                name: title,
                 cpu: 0,
                 rss: 0,
                 cgroup: None,
@@ -368,29 +367,34 @@ fn procsummary(
                 msg: err,
             });
             errors += 1;
-        } else if !found.contains(&pid) {
-            found.push(pid);
+            continue;
+        }
+        // Display each PID once, but check every matching service definition.
+        let rss = rss_by_pid.entry(pid).or_insert_with(|| {
+            let (cpu, rss) = procs.stat(&pid);
             if let Some(proc) = sys.process(Pid::from_u32(pid)) {
-                let uptime = epoch - proc.start_time();
-                let (cputime, rssbytes) = procs.stat(&pid);
                 items.push(ProcItem {
                     pid,
-                    name: title.to_string(),
-                    cpu: cputime,
-                    rss: rssbytes,
+                    name: title.clone(),
+                    cpu,
+                    rss,
                     cgroup: fmt.is_json().then(|| procs.cgroup_memory(pid)).flatten(),
-                    uptime,
+                    uptime: epoch - proc.start_time(),
                     warn: !err.is_empty(),
                     msg: err,
                 });
             }
+            rss
+        });
+        if let Some(max) = rss_max {
+            violations.extend(limits::rss(&title, pid, *rss, max));
         }
     }
 
     // Other services
     for pid in services {
         if all
-            && !found.contains(&pid)
+            && !rss_by_pid.contains_key(&pid)
             && let Some(name) = names.get(&pid)
             && let Some(proc) = sys.process(Pid::from_u32(pid))
         {

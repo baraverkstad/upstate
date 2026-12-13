@@ -1,0 +1,13 @@
+[[limits.storage]]
+mount = "/upstate-missing-volume"
+
+# Match only this test's CLI invocation, even when tests run in parallel.
+[[services]]
+name = "first"
+command = '(^|/)upstate --limited --sort=rss --json --(no-summary|limit=0)$'
+limits.rss.max = "0K"
+
+[[services]]
+name = "second"
+command = '(^|/)upstate --limited --sort=rss --json --(no-summary|limit=0)$'
+limits.rss.max = "0K"

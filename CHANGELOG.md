@@ -14,6 +14,7 @@ _Lists all notable user-visible changes to this project._
 - Added service-name matching to configuration
 - Added optional machine checks for available memory, load averages, mounted
   volumes and free space
+- Added optional RSS limits for configured services
 - Changed name-only checks to exact match of process or service name
 - Changed machine memory from `free`, `rss`, `cache` to `avail`, `used`
 - Changed `--json` output to minified format for .jsonl compatibility

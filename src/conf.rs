@@ -44,9 +44,15 @@ pub struct Service {
     pidfile: Option<String>,
     command: Option<String>,
     service: Option<String>,
+    #[serde(default)]
+    limits: limits::ServiceLimits,
 }
 
 impl Service {
+    pub fn rss_max(&self) -> Option<u64> {
+        self.limits.rss.max
+    }
+
     fn pid_match(&self, procs: &ProcessMap) -> Option<u32> {
         self.pidfile
             .as_ref()
@@ -239,10 +245,14 @@ impl Config {
         procs: &ProcessMap,
         names: &HashMap<u32, String>,
         unavailable: &HashSet<&str>,
-    ) -> Vec<(String, u32, String)> {
+    ) -> Vec<(String, u32, String, Option<u64>)> {
         self.services
             .iter()
-            .flat_map(|item| item.matches(procs, names, unavailable))
+            .flat_map(|item| {
+                item.matches(procs, names, unavailable)
+                    .into_iter()
+                    .map(|(name, pid, warning)| (name, pid, warning, item.rss_max()))
+            })
             .collect()
     }
 }
@@ -263,7 +273,15 @@ fn parse_legacy(path: &Path) -> Result<Vec<Service>, Error> {
             let required = !title.starts_with(['-', '*']);
             let multiple = title.starts_with(['+', '*']);
             let command = (!cmd.is_empty()).then_some(cmd);
-            items.push(Service { name: Some(name), required, multiple, pidfile, command, service: None });
+            items.push(Service {
+                name: Some(name),
+                required,
+                multiple,
+                pidfile,
+                command,
+                service: None,
+                limits: Default::default(),
+            });
         }
     }
     Ok(items)
@@ -411,6 +429,27 @@ mod tests {
             (3, Some(2), "helper child", 3, 30),
             (4, Some(1), "worker secondary", 4, 40),
         ])
+    }
+
+    #[test]
+    fn service_rss_limits_are_validated_and_follow_matches() {
+        let service: Service =
+            toml::from_str("name = 'worker'\ncommand = 'worker'\nmultiple = true\nlimits.rss.max = '512M'").unwrap();
+        let mut config = Config::empty();
+        config.services.push(service);
+        let matches = config.service_matches(&process_fixture(), &HashMap::new(), &HashSet::new());
+        assert_eq!(
+            matches.iter().map(|m| (m.1, m.3)).collect::<Vec<_>>(),
+            vec![(2, Some(512 * 1024 * 1024)), (4, Some(512 * 1024 * 1024))]
+        );
+        let fractional: Service = toml::from_str("name = 'worker'\nlimits.rss.max = '0.1K'").unwrap();
+        assert_eq!(fractional.rss_max(), Some(102));
+        for limit in ["rss.max = '10%'", "rss.min = '1G'", "cpu.max = '1G'", "rss.max = 512"] {
+            assert!(
+                toml::from_str::<Service>(&format!("name = 'worker'\nlimits.{limit}")).is_err(),
+                "{limit}"
+            );
+        }
     }
 
     #[test]

@@ -1,3 +1,15 @@
+# Optional machine limits
+
+# [limits]
+# memory.avail.min = "1.5G"
+# loadavg.1m.max = 8
+# loadavg.5m.max = 6
+# loadavg.15m.max = 4
+
+# [[limits.storage]]
+# mount = "/"
+# free.min = "10%"
+
 # Common system services
 
 [[services]]

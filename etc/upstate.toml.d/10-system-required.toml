@@ -7,6 +7,7 @@ service = "systemd/ssh(?:d)?"
 [[services]]
 name = "nginx"
 service = "systemd/nginx"
+# limits.rss.max = "512M"
 
 [[services]]
 name = "mysql"

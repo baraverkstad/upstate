@@ -27,7 +27,7 @@ the existence of a number of configured processes. A short output example:
       --json        Print the report in JSON output format.
 
     Returns:
-      Non-zero if a required service is missing or a machine check fails.
+      Non-zero if a required service is missing or a resource check fails.
 
     Files:
       etc/upstate.toml
@@ -56,8 +56,10 @@ corresponding CLI. If lookup fails, it uses a short ID:
 ■ docker/1b424a5235fc [512]  cpu 00:00:01 ∙ up 2 days ∙ 12.0 MiB rss
 ```
 
-In JSON output, a recognized systemd service or Docker/Podman container with a
-readable, finite cgroup memory hard limit includes `cgroup`:
+### JSON Output
+
+All memory values in JSON are in bytes. Process and cgroup memory are accounted
+for differently.
 
 ```json
 {
@@ -67,10 +69,12 @@ readable, finite cgroup memory hard limit includes `cgroup`:
 }
 ```
 
-The `used` and `limit` values are in bytes. Usage is cgroup-accounted memory,
-distinct from process RSS. The limit is the cgroup's own limit; ancestor limits
-and shared headroom are not reported. The field is omitted if the cgroup or its
-values cannot be determined, or its own limit is unlimited.
+- `rss` — summed process-tree RSS, which may count shared pages more than once.
+- `cgroup.used` — total memory charged to the cgroup, including file cache.
+- `cgroup.limit` — the cgroup's own hard memory limit.
+
+Both `cgroup.*` values are omitted if either is unavailable or the cgroup has no
+hard limit. Ancestor limits and shared headroom are excluded.
 
 ## Installation
 
@@ -101,7 +105,7 @@ files:
         ghcr.io/baraverkstad/upstate:latest
 ```
 
-## Configuration Files
+## Configuration
 
 Upstate searches for its configuration from the binary location and current
 working directory. Both searches continue up to the filesystem root.
@@ -122,11 +126,10 @@ contains TOML files, legacy files are ignored.
 The `UPSTATE_CONF` environment variable overrides the search with an explicit
 configuration file or directory.
 
-### Configuration Format
+### TOML Format
 
-The TOML configuration files support a `[global]` section for default settings,
-a `[limits]` section for machine checks and a `[[services]]` array of tables for
-service definitions.
+TOML configuration files can contain global settings, service definitions and
+resource limits.
 
 The `[global]` section configures default behavior. Later files override earlier
 settings, and command-line options take precedence. All fields are optional:
@@ -140,76 +143,123 @@ sort = "cpu"                   # sort services by: cpu, rss, or uptime (default:
 limit = 20                     # max number of services shown (default: unlimited)
 ```
 
-#### Machine checks
+### Services
 
-Use `[limits]` to check the machine against your own thresholds. All checks are
-optional. Upstate reports failures without enforcing resource limits.
+Service configuration is optional. The complete report includes all detected
+services. Unconfigured services don't affect the exit status.
 
-```toml
-[limits]
-memory.avail.min = "1.5G"
-loadavg.5m.max = 6
-
-[[limits.storage]]
-mount = "/"
-free.min = "10%"
-
-[[limits.storage]]
-mount = "/backup"
-```
-
-Memory and free space accept a single binary size (`K`, `M`, `G` or `T`) or a
-percentage of total memory or volume capacity. For example, `"1.5G"` means 1.5
-GiB. Load maxima are raw averages over `1m`, `5m` or `15m`. Equality passes.
-Later files replace earlier thresholds for the same metric or mount.
-
-Each storage check requires an exact mount point. Omit `free.min` to check only
-that the mount appears in the disk inventory. Upstate cannot verify filesystems
-excluded by the disk collector, including NFS and tmpfs on Linux.
-
-Failed checks appear at the end of the text report. JSON includes a `violations`
-array only on failure. Each entry identifies the metric and, for storage, the
-mount. It gives the actual value and minimum or maximum in the same unit, or an
-error if the measurement or mount is unavailable.
-
-Each failed machine check and each missing required service adds one to the exit
-status, up to 255. `--no-summary` skips machine checks. Service display options
-have no effect on them.
-
-#### Services
-
-Each service can specify a `name`, `pidfile`, `command`, or `service` selector,
-as well as `required` and `multiple` options:
+Add a `[[services]]` entry for each service you want to check. By default, a
+missing service triggers an error and multiple matches trigger a warning. Use
+the optional `name` field to set a custom display name.
 
 ```toml
 [[services]]
 name = "sys/cron"              # display name
-service = "systemd/cron"       # whole service identity, as a regex
+service = "systemd/cron"       # match full service name by regex
 
 [[services]]
-service = "docker/postfix-.*"  # match multiple container names
-multiple = true                # suppress warning for multiple matches (default: false)
+service = "docker/postfix-.*"  # match multiple Docker containers
+multiple = true                # allow multiple matches (default: false)
 
 [[services]]
 name = "my-service"
 pidfile = "/var/run/my-service.pid"
-command = "my-daemon --flag"   # match by command regex (optional)
-required = false               # service is optional (default: true)
+command = "my-daemon --flag"   # fallback command regex
+required = false               # optional service (default: true)
 ```
 
-Upstate uses the first configured matching field in this order:
+Selectors are listed in order of precedence.
 
-- `pidfile`: Match a running process by PID. If this fails, try the next field.
-- `command`: Match the process command line using a regular expression.
-- `service`: Match the full service name using a regular expression.
-- `name`: Match exactly after removing paths, namespaces, and arguments.
+1. `pidfile` matches the running process identified by the PID file.
+2. `command` matches a case-insensitive regex anywhere in the command line.
+3. `service` matches a case-sensitive regex against the full service name.
+4. `name` matches the exact name without paths, prefixes or arguments.
 
-Regex matching supports Unicode Perl character classes such as `\w`, `\d`, and
-`\s`. Some Unicode property escapes, such as `\p{Greek}`, are not supported.
-Command matching is case-insensitive and uses Unicode case folding; service
-matching is case-sensitive by default.
+Only the first configured selector applies, except for `pidfile` that falls back
+to the next one.
 
-A configured `name` is also used as the display label.
+As a selector, `name` is case-sensitive and ignores prefixes on both sides. For
+example, `name = "cron"` matches both `systemd/cron` and `docker/cron`. Use
+`service = "systemd/cron"` to match the full name, including the prefix.
+
+Both `command` and `service` use Rust [regex] syntax. Unicode classes such as
+`\w`, `\d` and `\s` are supported, but some properties such as `\p{Greek}` are
+unavailable. A command line also matches if it contains the exact text of
+`command`, including case and punctuation.
+
+On Linux, service name prefixes come from cgroup (v2) metadata.
+
+- `systemd/` — systemd unit name without the `.service` suffix.
+- `machine/` — machine name from a scope under `machine.slice`.
+- `docker/` — Docker container name or short ID.
+- `podman/` — Podman container name or short ID.
+- `k8s/` — short container ID from a `cri-containerd-` or `crio-` scope.
+- `ctr/` — short container ID from a `nerdctl-` scope.
+
+Docker and Podman names come from the corresponding CLI. If lookup fails, the
+short ID (12 chars) takes the place of the name. Services that cannot be
+identified by cgroup use the process name without a prefix.
+
+### Limits
+
+Limits are optional and affect only the report and exit status. They do not
+restrict resource use.
+
+```toml
+[limits]
+memory.avail.min = "1.5G"      # minimum available memory in GiB
+loadavg.5m.max = 6             # maximum five-minute load average
+
+[[limits.storage]]
+mount = "/"
+free.min = "10%"               # minimum free space on /
+
+[[limits.storage]]
+mount = "/backup"              # check only that /backup is mounted
+
+[[services]]
+service = "systemd/nginx"
+limits.rss.max = "512M"        # maximum RSS for the process tree
+```
+
+Set each limit in the TOML section shown in parentheses.
+
+- `memory.avail.min` — minimum available memory (`[limits]`).
+- `loadavg.1m.max` — maximum one-minute load average (`[limits]`).
+- `loadavg.5m.max` — maximum five-minute load average (`[limits]`).
+- `loadavg.15m.max` — maximum fifteen-minute load average (`[limits]`).
+- `mount` — required mount point (`[[limits.storage]]`).
+- `free.min` — minimum free space on the volume (`[[limits.storage]]`).
+- `limits.rss.max` — maximum process-tree RSS (`[[services]]`).
+
+Available memory and free space accept either a binary size or a percentage of
+total memory or volume capacity, respectively. RSS accepts only a binary size.
+Use `K`, `M`, `G` or `T` for binary sizes, e.g. `"1.5G"` for 1.5 GiB. Load
+averages are raw values. A value exactly at the limit passes.
+
+Each mount point must match an entry in the disk inventory exactly. Omit
+`free.min` to check only that the mount is present. Filesystems excluded from
+the inventory, including NFS and tmpfs on Linux, fail this check.
+
+Resource checks apply only to mounts and services that are present. A missing
+mount or required service counts as one failure, regardless of its configured
+limits. Missing optional services are ignored.
+
+Later files replace earlier machine limits for the same metric or mount. Service
+definitions from all files apply in order. If several definitions match the same
+PID, the report shows one row, but each RSS limit applies independently.
+
+Use `--no-summary` to skip machine checks or `--no-services` to skip service
+checks. Sorting and `--limit` affect only the displayed rows. A service hidden
+by `--limit` can still trigger a violation.
+
+Failures appear at the end of the text report. JSON includes a `violations`
+array only on failure. Each entry identifies the metric and, where applicable,
+the mount or the service name and PID. It gives the actual value and threshold
+in the same unit, or an error if the measurement or mount is unavailable.
+
+Each failed resource check and each missing required service adds one to the
+exit status, up to 255.
 
 ### Legacy Format
 
@@ -244,3 +294,4 @@ does not identify a running process.
 - [ps](http://manpages.ubuntu.com/manpages/man1/ps.1.html)
 - [pstree](http://manpages.ubuntu.com/manpages/man1/pstree.1.html)
 - [proc](http://manpages.ubuntu.com/manpages/man5/proc.5.html)
+- [regex](https://docs.rs/regex/latest/regex/#syntax)

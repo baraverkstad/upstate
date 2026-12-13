@@ -146,6 +146,33 @@ fn successful_json_omits_the_optional_violations_array() {
 }
 
 #[test]
+fn overlapping_rss_checks_are_independent_of_display_limits() {
+    let output = run("self-limits.toml", &["--limited", "--sort=rss", "--json", "--no-summary"]);
+    let report = json_output(&output, 2);
+    assert_eq!(report["services"].as_array().unwrap().len(), 1);
+    let service = &report["services"][0];
+    let failures = report["violations"].as_array().unwrap();
+    assert_eq!(failures.len(), 2);
+    for (failure, name) in failures.iter().zip(["first", "second"]) {
+        assert_eq!(failure["service"], name);
+        assert_eq!(failure["pid"], service["pid"]);
+        assert_eq!(failure["actual"], service["rss"]);
+    }
+
+    let output = run("self-limits.toml", &["--limited", "--sort=rss", "--json", "--limit=0"]);
+    let report = json_output(&output, 3);
+    assert_eq!(report["services"], json!([]));
+    let failures = report["violations"].as_array().unwrap();
+    assert_eq!(
+        failures.iter().map(|v| &v["metric"]).collect::<Vec<_>>(),
+        ["storage.mount", "rss", "rss"]
+    );
+
+    let output = run("self-limits.toml", &["--json", "--no-summary", "--no-services"]);
+    assert_eq!(json_output(&output, 0), json!({}));
+}
+
+#[test]
 fn last_service_display_flag_wins() {
     let output = run("missing.toml", &["--json", "--no-summary", "--no-services", "--limited"]);
     assert_eq!(json_output(&output, 2)["services"].as_array().unwrap().len(), 2);
