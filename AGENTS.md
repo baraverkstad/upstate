@@ -32,3 +32,33 @@ make build-watch             # watch CI for HEAD (gh, GNU timeout, 10 min)
   tests that merely mirror the implementation.
 - Aim to keep test code no larger than application code; reconsider test
   structure and coverage when it exceeds that.
+
+## Releases
+
+### Prepare
+
+1. [USER] Confirm the version and tag (e.g. `2.3.0` and `v2.3`).
+2. Check changes since the previous tag for missing changelog items.
+3. Check `README.md` and `man/man1/upstate.1` against the CLI.
+4. Bump the package version in `Cargo.toml`.
+5. Run `make build test` and verify the Upstate version in `Cargo.lock`.
+6. Run `orb make clean build test` on Linux.
+7. Finalize `CHANGELOG.md` under `## vX.Y - YYYY-MM-DD`. Leave an empty
+   `## Unreleased` section above it.
+
+### Commit and tag
+
+8. [USER] Review the release diff and approve the commit.
+9. Commit the release changes.
+10. [USER] Push `main`.
+11. [WAIT] Run `make build-watch` and verify the `latest` image was published.
+12. [USER] Tag the verified commit with `git tag vX.Y`.
+13. [USER] Push only the release tag with `git push origin vX.Y`.
+
+### Publish
+
+14. [WAIT] Verify the tag's Actions run succeeded, including the draft release.
+15. Check the versioned GHCR image for all four platforms.
+16. Check the draft for the amd64, arm64, armv6 and armv7 ZIPs.
+17. [USER] Review and edit the generated release notes.
+18. [USER] Publish the draft on GitHub.
