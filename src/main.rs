@@ -43,6 +43,8 @@ fn usage() {
         Syntax: upstate [options]
 
         Options:
+          --help        Show usage information (also -h and -?).
+          --version     Show version information.
           --no-summary  Exclude machine status from output.
           --no-services Exclude services list from output.
           --limited     Show configured services only.

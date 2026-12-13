@@ -4,6 +4,8 @@ _Lists all notable user-visible changes to this project._
 
 ## Unreleased
 
+## v3.0 - 2026-12-13
+
 - Added support for TOML config files (`upstate.toml`, `upstate.toml.d/`)
 - Added global config for `format`, `sort`, `limit`, etc.
 - Added `hostname`, `cpus`, `os`, `kernel`, `architecture` and `collected` to
@@ -12,9 +14,9 @@ _Lists all notable user-visible changes to this project._
 - Added Docker and Podman container name lookup for unconfigured services
 - Added cgroup memory usage and hard limits to JSON output
 - Added service-name matching to configuration
-- Added optional machine checks for available memory, load averages, mounted
-  volumes and free space
-- Added optional RSS limits for configured services
+- Added optional checks for available memory, load averages, mounted volumes,
+  free space and service RSS. JSON reports list failed checks in `violations`
+- Added Docker images for `linux/arm/v6` and `linux/arm/v7`
 - Changed command matching to be case-sensitive by default in TOML and legacy
   configurations (prefix a regex with `(?i)` to ignore case)
 - Changed name-only checks to exact match of process or service name
@@ -23,6 +25,7 @@ _Lists all notable user-visible changes to this project._
 - Changed default config for `dbus-daemon` to match real-world systems
 - Changed Linux downloads to one static binary per architecture and dropped the
   `-gnu` and `-musl` suffixes from ZIP filenames
+- Changed the Docker base image from Alpine to `scratch`
 - Removed Unicode regex property support to reduce binary size
 - Fixed JSON string escaping
 
