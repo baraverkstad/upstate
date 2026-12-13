@@ -26,9 +26,10 @@ WORKDIR /workspace
 
 ENV DATE=${DATE} COMMIT=${COMMIT} VERSION=${VERSION}
 
-CMD cargo build --release --target arm-unknown-linux-gnueabihf && \
-    cargo build --release --target armv7-unknown-linux-gnueabihf && \
-    cargo build --release --target aarch64-unknown-linux-gnu && \
-    cargo build --release --target aarch64-unknown-linux-musl && \
-    cargo build --release --target x86_64-unknown-linux-gnu && \
-    cargo build --release --target x86_64-unknown-linux-musl
+CMD ["cargo", "build", "--release", \
+     "--target", "arm-unknown-linux-gnueabihf", \
+     "--target", "armv7-unknown-linux-gnueabihf", \
+     "--target", "aarch64-unknown-linux-gnu", \
+     "--target", "aarch64-unknown-linux-musl", \
+     "--target", "x86_64-unknown-linux-gnu", \
+     "--target", "x86_64-unknown-linux-musl"]
